@@ -73,6 +73,7 @@ public partial class SettingsWindow : Window
     {
         CheckUpdateButton.IsEnabled = false;
         ApplyUpdateButton.IsEnabled = false;
+        UpdateErrorDetails.Visibility = Visibility.Collapsed;
         UpdateStatusText.Text = "GitHub Releasesを確認しています…";
         try
         {
@@ -82,7 +83,9 @@ public partial class SettingsWindow : Window
         }
         catch (Exception exception)
         {
-            UpdateStatusText.Text = $"更新確認に失敗しました: {exception.Message}";
+            UpdateStatusText.Text = "アップデートを確認できませんでした。現在のバージョンで動作を継続します。";
+            UpdateErrorDetailText.Text = exception.Message;
+            UpdateErrorDetails.Visibility = Visibility.Visible;
         }
         finally
         {
@@ -94,6 +97,7 @@ public partial class SettingsWindow : Window
     {
         CheckUpdateButton.IsEnabled = false;
         ApplyUpdateButton.IsEnabled = false;
+        UpdateErrorDetails.Visibility = Visibility.Collapsed;
         UpdateStatusText.Text = "更新をダウンロードしています…";
         try
         {
@@ -108,7 +112,9 @@ public partial class SettingsWindow : Window
         }
         catch (Exception exception)
         {
-            UpdateStatusText.Text = $"更新に失敗しました。現在のバージョンを継続します: {exception.Message}";
+            UpdateStatusText.Text = "アップデートできませんでした。現在のバージョンで動作を継続します。";
+            UpdateErrorDetailText.Text = exception.Message;
+            UpdateErrorDetails.Visibility = Visibility.Visible;
             CheckUpdateButton.IsEnabled = true;
             ApplyUpdateButton.IsEnabled = true;
         }

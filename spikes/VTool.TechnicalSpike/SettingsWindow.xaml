@@ -53,6 +53,11 @@
             <StackPanel>
                 <TextBlock FontWeight="SemiBold" Text="GitHub Releases 更新テスト" />
                 <TextBlock x:Name="UpdateStatusText" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="#475569" />
+                <Expander x:Name="UpdateErrorDetails" Margin="0,6,0,0" Header="エラーの詳細"
+                          Visibility="Collapsed">
+                    <TextBlock x:Name="UpdateErrorDetailText" Margin="0,4,0,0" TextWrapping="Wrap"
+                               Foreground="#64748B" FontSize="11" />
+                </Expander>
                 <ProgressBar x:Name="UpdateProgress" Margin="0,10,0,0" Height="10" Maximum="100" />
                 <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
                     <Button x:Name="CheckUpdateButton" Padding="16,5" Content="更新を確認"
