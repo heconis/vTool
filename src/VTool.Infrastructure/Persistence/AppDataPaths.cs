@@ -20,6 +20,12 @@ public sealed class AppDataPaths
 
     public string DraftsPath => Path.Combine(RootPath, "drafts");
 
+    public string FirstRunDraftDirectory => Path.Combine(DraftsPath, "first-run");
+
+    public string FirstRunDraftJsonPath => Path.Combine(FirstRunDraftDirectory, "draft.json");
+
+    public string FirstRunDraftAssetsPath => Path.Combine(FirstRunDraftDirectory, "assets");
+
     public string MigrationPath => Path.Combine(RootPath, "migration");
 
     public string MigrationBackupsPath => Path.Combine(MigrationPath, "backups");
