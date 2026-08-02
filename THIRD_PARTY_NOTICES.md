@@ -27,6 +27,7 @@ vToolはMIT Licenseで公開する。ただし、外部ライブラリ、フォ�
 | --- | --- | --- | --- | --- |
 | NAudio | 2.3.0 | WASAPI音声入力 | MIT | <https://github.com/naudio/NAudio> |
 | Velopack | 1.2.0 | インストール・更新パッケージ | MIT | <https://github.com/velopack/velopack> |
+| Vortice.Windows | 3.8.3 | Direct3D 11描画・シェーダーコンパイル | MIT | <https://github.com/amerkoleci/Vortice.Windows> |
 
 ## 画像・フォント・その他の素材
 

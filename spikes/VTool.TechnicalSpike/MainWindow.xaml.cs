@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -11,33 +12,30 @@ public partial class MainWindow : Window
     private readonly AudioLevelMonitor _audio = new();
     private readonly TechnicalDiagnostics _diagnostics;
     private readonly Stopwatch _renderWatch = Stopwatch.StartNew();
-    private readonly DispatcherTimer _animationTimer;
     private readonly string? _diagnosticsPath;
+    private Direct3DOutputRenderer? _renderer;
+    private string? _rendererError;
     private SettingsWindow? _settingsWindow;
     private Point _dragStart;
-    private double _startX;
-    private double _startY;
+    private float _startX;
+    private float _startY;
     private double _level;
-    private bool _talking;
+    private float _offsetX;
+    private float _offsetY;
+    private float _scale = 1;
     private bool _dragging;
     private long _lastAudioTimestamp;
-    private long _renderFrames;
 
     public MainWindow(string? diagnosticsPath = null)
     {
         InitializeComponent();
         _diagnosticsPath = diagnosticsPath;
         _diagnostics = new TechnicalDiagnostics(_audio);
-        AvatarImage.Source = AvatarSpriteFactory.Create(false);
 
-        _animationTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(16),
-        };
-        _animationTimer.Tick += Animate;
-
+        SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closed += OnClosed;
+        SizeChanged += (_, _) => ResizeRenderer();
         MouseLeftButtonDown += OnMouseLeftButtonDown;
         MouseLeftButtonUp += (_, _) =>
         {
@@ -55,7 +53,13 @@ public partial class MainWindow : Window
         };
     }
 
-    public long RenderFrames => Interlocked.Read(ref _renderFrames);
+    public long RenderFrames => _renderer?.FrameCount ?? 0;
+
+    public string? RendererError => _renderer?.LastError ?? _rendererError;
+
+    public string? GraphicsAdapter => _renderer?.AdapterName;
+
+    internal AlphaInspection? AlphaInspection => _renderer?.InspectAlpha();
 
     public double LastUiLatencyMilliseconds { get; private set; }
 
@@ -63,16 +67,35 @@ public partial class MainWindow : Window
 
     public double StartupMilliseconds { get; private set; }
 
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        WindowStyleController.DisableMinimize(handle);
+
+        try
+        {
+            _renderer = new Direct3DOutputRenderer(handle);
+            ResizeRenderer();
+        }
+        catch (Exception exception)
+        {
+            _renderer?.Dispose();
+            _renderer = null;
+            _rendererError = exception.ToString();
+            Debug.WriteLine(exception);
+        }
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         using (var process = Process.GetCurrentProcess())
         {
             StartupMilliseconds = (DateTime.Now - process.StartTime).TotalMilliseconds;
         }
+
         _audio.LevelAvailable += OnAudioLevel;
         _audio.StartDefaultCapture();
-        _animationTimer.Start();
-        CompositionTarget.Rendering += OnRendering;
+        CompositionTarget.Rendering += Animate;
 
         if (_diagnosticsPath is not null)
         {
@@ -100,20 +123,27 @@ public partial class MainWindow : Window
 
     private void Animate(object? sender, EventArgs e)
     {
-        var nowTalking = _level >= 0.035;
-        if (nowTalking != _talking)
-        {
-            _talking = nowTalking;
-            AvatarImage.Source = AvatarSpriteFactory.Create(_talking);
-        }
-
-        var seconds = _renderWatch.Elapsed.TotalSeconds;
-        var bounce = _talking ? Math.Abs(Math.Sin(seconds * 10)) * 18 : Math.Sin(seconds * 2.2) * 3;
-        AvatarTranslation.Y = -bounce;
-        AvatarImage.Opacity = _talking ? 1 : 0.72;
+        _renderer?.Render(new RenderState(
+            (float)_level,
+            (float)_renderWatch.Elapsed.TotalSeconds,
+            _scale,
+            _offsetX,
+            _offsetY));
     }
 
-    private void OnRendering(object? sender, EventArgs e) => Interlocked.Increment(ref _renderFrames);
+    private void ResizeRenderer()
+    {
+        if (_renderer is null)
+        {
+            return;
+        }
+
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero && WindowStyleController.TryGetClientSize(handle, out var width, out var height))
+        {
+            _renderer.Resize((int)width, (int)height);
+        }
+    }
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -124,8 +154,8 @@ public partial class MainWindow : Window
 
         _dragging = true;
         _dragStart = e.GetPosition(this);
-        _startX = AvatarTranslation.X;
-        _startY = AvatarTranslation.Y;
+        _startX = _offsetX;
+        _startY = _offsetY;
         CaptureMouse();
     }
 
@@ -137,15 +167,13 @@ public partial class MainWindow : Window
         }
 
         var current = e.GetPosition(this);
-        AvatarTranslation.X = _startX + current.X - _dragStart.X;
-        AvatarTranslation.Y = _startY + current.Y - _dragStart.Y;
+        _offsetX = _startX + (float)((current.X - _dragStart.X) / Math.Max(ActualWidth, 1));
+        _offsetY = _startY + (float)((current.Y - _dragStart.Y) / Math.Max(ActualHeight, 1));
     }
 
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        var next = Math.Clamp(AvatarScale.ScaleX + (e.Delta > 0 ? 0.05 : -0.05), 0.2, 3.0);
-        AvatarScale.ScaleX = next;
-        AvatarScale.ScaleY = next;
+        _scale = Math.Clamp(_scale + (e.Delta > 0 ? 0.05f : -0.05f), 0.2f, 3f);
     }
 
     private void ShowSettings()
@@ -162,9 +190,9 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
-        CompositionTarget.Rendering -= OnRendering;
-        _animationTimer.Stop();
+        CompositionTarget.Rendering -= Animate;
         _audio.Dispose();
+        _renderer?.Dispose();
         _settingsWindow?.Close();
     }
 }

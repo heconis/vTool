@@ -48,6 +48,13 @@ internal sealed class TechnicalDiagnostics(AudioLevelMonitor audio)
             },
             rendering = new
             {
+                graphicsApi = "Direct3D 11",
+                graphicsAdapter = output.GraphicsAdapter,
+                swapChainFormat = "B8G8R8A8_UNorm",
+                swapChainAlphaMode = "Ignore",
+                desktopWindowTransparency = false,
+                alphaInspection = output.AlphaInspection,
+                rendererError = output.RendererError,
                 frames = output.RenderFrames,
                 seconds = Math.Round(runningSeconds, 3),
                 framesPerSecond = Math.Round(output.RenderFrames / runningSeconds, 2),

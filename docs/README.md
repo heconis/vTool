@@ -41,6 +41,7 @@
 | [decisions/0017-product-name-and-version-3.md](decisions/0017-product-name-and-version-3.md) | 製品名vToolを維持しv3へ移行 | Accepted |
 | [decisions/0018-code-signing-and-smartscreen.md](decisions/0018-code-signing-and-smartscreen.md) | SignPathを第一候補とするコード署名方針 | Accepted |
 | [decisions/0019-mit-license.md](decisions/0019-mit-license.md) | 新版vToolへMIT Licenseを採用 | Accepted |
+| [decisions/0020-capture-alpha-not-desktop-transparency.md](decisions/0020-capture-alpha-not-desktop-transparency.md) | 画面透過ではなくOBSキャプチャ用アルファを使用 | Accepted |
 
 ## 状態の定義
 

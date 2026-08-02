@@ -16,7 +16,8 @@
 
         <StackPanel>
             <TextBlock FontSize="25" FontWeight="SemiBold" Foreground="#0F172A" Text="技術検証" />
-            <TextBlock Margin="0,6,0,0" Foreground="#475569" Text="この画面はOBS用出力とは別のトップレベルウィンドウです。" />
+            <TextBlock Margin="0,6,0,0" Foreground="#475569" TextWrapping="Wrap"
+                       Text="この画面はOBS用出力とは別です。出力画面は黒く見えますが、ゲームキャプチャの「透過を許可」へ渡す透明度を保持しています。" />
         </StackPanel>
 
         <Border Grid.Row="1" Margin="0,24,0,0" Padding="16" CornerRadius="10" Background="White">

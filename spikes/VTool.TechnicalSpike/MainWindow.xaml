@@ -1,24 +1,11 @@
 <Window x:Class="VTool.TechnicalSpike.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="vTool Character Output"
+        Title="vTool - キャラクター"
         Width="640" Height="720" MinWidth="320" MinHeight="360"
         WindowStartupLocation="CenterScreen"
-        WindowStyle="None" AllowsTransparency="True"
-        Background="Transparent" ResizeMode="CanResizeWithGrip"
+        WindowStyle="SingleBorderWindow"
+        Background="Black" ResizeMode="CanResizeWithGrip"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
-    <Grid x:Name="OutputSurface" Background="Transparent">
-        <Image x:Name="AvatarImage"
-               Width="360" Height="520"
-               Stretch="Uniform"
-               RenderOptions.BitmapScalingMode="HighQuality"
-               RenderTransformOrigin="0.5,1">
-            <Image.RenderTransform>
-                <TransformGroup>
-                    <ScaleTransform x:Name="AvatarScale" ScaleX="1" ScaleY="1" />
-                    <TranslateTransform x:Name="AvatarTranslation" />
-                </TransformGroup>
-            </Image.RenderTransform>
-        </Image>
-    </Grid>
+    <Grid x:Name="OutputSurface" Background="Black" />
 </Window>

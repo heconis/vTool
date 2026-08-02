@@ -42,7 +42,9 @@ public partial class SettingsWindow : Window
             : $"音声エラー: {_audio.LastError}";
 
         var seconds = Math.Max(_output.RunningTime.TotalSeconds, 0.001);
-        RenderStatusText.Text = $"描画イベント: {_output.RenderFrames / seconds:F1} fps";
+        RenderStatusText.Text = _output.RendererError is null
+            ? $"Direct3D描画: {_output.RenderFrames / seconds:F1} fps / {_output.GraphicsAdapter}"
+            : $"Direct3D描画エラー: {_output.RendererError}";
         LatencyStatusText.Text = $"音声コールバック→UI反映: {_output.LastUiLatencyMilliseconds:F1} ms";
     }
 
