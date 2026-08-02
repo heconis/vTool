@@ -6,17 +6,19 @@
         Height="720"
         MinWidth="480"
         MinHeight="360"
-        Background="#EAF5FF"
-        WindowStartupLocation="CenterScreen">
-    <Grid ClipToBounds="True">
-        <Image Source="{Binding CharacterImage}"
-               Stretch="Uniform"
+        Background="Black"
+        ResizeMode="CanResize"
+        WindowStyle="SingleBorderWindow"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Grid x:Name="OutputSurface"
+          Background="Black"
+          ClipToBounds="True">
+        <Image x:Name="FallbackImage"
                Margin="32"
-               Opacity="{Binding PreviewOpacity}"
-               RenderOptions.BitmapScalingMode="HighQuality">
-            <Image.RenderTransform>
-                <TranslateTransform Y="{Binding PreviewOffsetY}" />
-            </Image.RenderTransform>
-        </Image>
+               Source="{Binding CharacterImage}"
+               Stretch="Uniform"
+               RenderOptions.BitmapScalingMode="HighQuality" />
     </Grid>
 </Window>
