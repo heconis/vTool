@@ -104,6 +104,7 @@ Python製の旧版からコードを移植するのではなく、旧版仕様�
 
 ## 9. 関連
 
+- [技術検証結果](technical-validation.md)
 - [製品要件](../product-requirements.md)
 - [更新確認と手動アップデート](../design/update-flow.md)
 - [コード署名とSmartScreen対応](code-signing.md)

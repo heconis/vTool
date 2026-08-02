@@ -19,6 +19,7 @@
 | [design/image-fallback-rules.md](design/image-fallback-rules.md) | 口パク・まばたき画像が不足した場合の決定表 | Accepted |
 | [design/update-flow.md](design/update-flow.md) | 起動時の更新確認と利用者操作による更新 | Accepted |
 | [architecture/technology-stack.md](architecture/technology-stack.md) | C#・WPF、配布、GitHub Releasesの技術構成 | Accepted |
+| [architecture/technical-validation.md](architecture/technical-validation.md) | WPF、音声、性能、Velopackの試作結果と残検証 | Draft |
 | [architecture/code-signing.md](architecture/code-signing.md) | コード署名、SmartScreen、SignPath申請方針 | Accepted |
 | [architecture/licensing.md](architecture/licensing.md) | MIT License、外部素材、名称・ロゴの扱い | Accepted |
 | [decisions/0001-product-direction.md](decisions/0001-product-direction.md) | 初期の製品方針と確定事項 | Accepted |
