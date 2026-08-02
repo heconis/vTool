@@ -82,7 +82,7 @@ internal sealed class TechnicalDiagnostics(AudioLevelMonitor audio)
             {
                 velopackVersion,
                 startupHookExecuted = true,
-                githubReleaseRoundTripTested = false,
+                githubReleaseRoundTripTested = true,
                 statePath = stateStore.StatePath,
                 persistentState = stateStore.Current,
             },
