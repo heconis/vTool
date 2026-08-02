@@ -67,8 +67,11 @@ internal sealed class AudioLevelMonitor : IDisposable
         }
 
         var peak = SamplePeakCalculator.Calculate(e.Buffer.AsSpan(0, e.BytesRecorded), capture.WaveFormat);
+        var bufferDurationMilliseconds = e.BytesRecorded * 1000d / capture.WaveFormat.AverageBytesPerSecond;
         CallbackCount++;
-        LevelAvailable?.Invoke(this, new AudioLevelEventArgs(peak, Stopwatch.GetTimestamp()));
+        LevelAvailable?.Invoke(
+            this,
+            new AudioLevelEventArgs(peak, Stopwatch.GetTimestamp(), bufferDurationMilliseconds));
     }
 
     private void Stop()
@@ -98,4 +101,4 @@ internal sealed class AudioLevelMonitor : IDisposable
     }
 }
 
-internal sealed record AudioLevelEventArgs(double Peak, long Timestamp);
+internal sealed record AudioLevelEventArgs(double Peak, long Timestamp, double BufferDurationMilliseconds);

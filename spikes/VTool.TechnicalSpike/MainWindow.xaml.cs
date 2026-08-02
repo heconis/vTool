@@ -10,6 +10,7 @@ namespace VTool.TechnicalSpike;
 public partial class MainWindow : Window
 {
     private readonly AudioLevelMonitor _audio = new();
+    private readonly AudioLatencyTracker _audioLatency = new();
     private readonly TechnicalDiagnostics _diagnostics;
     private readonly Stopwatch _renderWatch = Stopwatch.StartNew();
     private readonly string? _diagnosticsPath;
@@ -19,12 +20,13 @@ public partial class MainWindow : Window
     private Point _dragStart;
     private float _startX;
     private float _startY;
-    private double _level;
+    private AudioRenderSample? _latestAudioSample;
     private float _offsetX;
     private float _offsetY;
     private float _scale = 0.75f;
     private bool _dragging;
     private long _lastAudioTimestamp;
+    private long _lastPresentedAudioTimestamp;
 
     public MainWindow(string? diagnosticsPath = null)
     {
@@ -60,6 +62,8 @@ public partial class MainWindow : Window
     public string? GraphicsAdapter => _renderer?.AdapterName;
 
     internal AlphaInspection? AlphaInspection => _renderer?.InspectAlpha();
+
+    internal AudioLatencySummary AudioLatency => _audioLatency.Snapshot();
 
     public double LastUiLatencyMilliseconds { get; private set; }
 
@@ -113,7 +117,9 @@ public partial class MainWindow : Window
 
     private void OnAudioLevel(object? sender, AudioLevelEventArgs e)
     {
-        _level = e.Peak;
+        Volatile.Write(
+            ref _latestAudioSample,
+            new AudioRenderSample(e.Peak, e.Timestamp, e.BufferDurationMilliseconds));
         _lastAudioTimestamp = e.Timestamp;
         Dispatcher.BeginInvoke(() =>
         {
@@ -123,12 +129,27 @@ public partial class MainWindow : Window
 
     private void Animate(object? sender, EventArgs e)
     {
-        _renderer?.Render(new RenderState(
-            (float)_level,
+        var renderer = _renderer;
+        if (renderer is null)
+        {
+            return;
+        }
+
+        var sample = Volatile.Read(ref _latestAudioSample);
+        renderer.Render(new RenderState(
+            (float)(sample?.Peak ?? 0),
             (float)_renderWatch.Elapsed.TotalSeconds,
             _scale,
             _offsetX,
             _offsetY));
+
+        if (sample is not null && sample.Timestamp != _lastPresentedAudioTimestamp && renderer.LastError is null)
+        {
+            _lastPresentedAudioTimestamp = sample.Timestamp;
+            _audioLatency.Record(
+                sample.BufferDurationMilliseconds,
+                Stopwatch.GetElapsedTime(sample.Timestamp).TotalMilliseconds);
+        }
     }
 
     private void ResizeRenderer()
@@ -195,4 +216,6 @@ public partial class MainWindow : Window
         _renderer?.Dispose();
         _settingsWindow?.Close();
     }
+
+    private sealed record AudioRenderSample(double Peak, long Timestamp, double BufferDurationMilliseconds);
 }

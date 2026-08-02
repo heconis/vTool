@@ -2,7 +2,7 @@
 
 状態: Draft
 
-版: 0.2
+版: 0.3
 
 最終更新: 2026-08-02
 
@@ -12,7 +12,7 @@ C#、.NET 10、WPF、Direct3D 11、NAudio、Velopackの構成は、vTool v3の�
 
 検証用PCでは、Windows標準フレームを持つ不透明ウィンドウと、OBSゲームキャプチャ向けのアルファ付きDirect3D描画を両立できた。GPUから描画結果を読み戻し、背景アルファが`0`、キャラクター部分が`255`であることも確認した。利用者による実機確認でも、OBSゲームキャプチャの`透過を許可`を有効にすると背景が正しく透明になった。マイク・PC全体音声、独立設定画面、自己完結版、Velopackパッケージの生成も成立している。
 
-音がマイクへ入ってから画面へ現れるまでの物理的な往復測定、OBSウィンドウキャプチャの詳細確認、GitHub Releasesを介した更新と設定維持は未検証である。判定は`条件付きGo`とする。
+音声バッファ時間を含むソフトウェア経路の推定遅延は、3回の計測すべてでp95が`30.80～31.09 ms`となり、50 ms目標を満たした。音源、入力機器、ディスプレイを含む物理的な往復測定、OBSウィンドウキャプチャの詳細確認、GitHub Releasesを介した更新と設定維持は未検証である。判定は`条件付きGo`とする。
 
 ## 2. 検証環境
 
@@ -37,7 +37,7 @@ C#、.NET 10、WPF、Direct3D 11、NAudio、Velopackの構成は、vTool v3の�
 - 音声反応、ドラッグ移動、ホイール拡大縮小、ダブルクリック
 - WASAPIによる既定マイク入力とPC全体のループバック取得
 - Velopackの起動フック、自己完結publish、更新パッケージ生成
-- GPU描画面のアルファ読み戻しを含むJSON自動診断
+- GPU描画面のアルファ読み戻しと音声からGPU提示までの遅延統計を含むJSON自動診断
 
 ## 4. 結果
 
@@ -54,6 +54,9 @@ C#、.NET 10、WPF、Direct3D 11、NAudio、Velopackの構成は、vTool v3の�
 | 起動 | プロセス開始からWindow Loadedまで約663 ms | Pass |
 | メモリ | 診断処理を含むWorking Set約178 MiB | 記録値、基準未確定 |
 | マイク | 5秒台で438コールバック、エラーなし | Pass |
+| 音声バッファ | 3回で各316～320サンプル、p95はいずれも`20.00 ms` | Pass |
+| コールバック→GPU提示 | 3回のp95が`10.80～11.09 ms` | Pass |
+| 推定入力→GPU提示 | バッファp95＋処理p95＝`30.80～31.09 ms` | Pass、50 ms目標以内 |
 | PC全体音声 | 1秒で19コールバック、376,320 byte、エラーなし | Pass |
 | 指定アプリ音声 | 安定版NAudio 2.3.0に公開APIなし | 実装方式の追加検証待ち |
 | Velopack | 起動フック、publish、成果物生成 | Pass |
@@ -82,7 +85,15 @@ GPU読み戻しによるアルファ保持の自動確認と、OBSゲームキ�
 
 ### 音声遅延
 
-音声信号と画面変化を同一の高フレームレート動画または計測機器で記録し、マイク入力開始から画像変化までを測る。現在のコールバックからUIまでの値だけを製品要件の遅延値には使用しない。
+自動診断では、各WASAPIコールバックが含む音声バッファ時間と、そのコールバック時刻から音量値を使ったフレームの`Present`完了までを記録する。別々に求めたp95を加算した値を、ソフトウェア経路の保守的な推定値とした。3回の計測結果は`31.09 ms`、`30.80 ms`、`30.93 ms`だった。30サンプル以上かつ推定p95が50 ms以下の場合だけ自動判定をPassとする。
+
+この値には、マイクやオーディオインターフェース内部のA/D変換、ドライバーがWASAPIへ渡すまでの待ち、ディスプレイの表示遅延は含まれない。公開前に次の物理測定を追加する。
+
+1. 120 fps以上、可能なら240 fpsのカメラへ、手をたたく位置とvToolの口が同時に写るようにする。
+2. 静かな環境で10回以上手をたたき、手が接触したフレームから口の表示が変化した最初のフレームまでを数える。
+3. `フレーム数÷撮影fps×1000`で各回の遅延msを求める。
+4. 外れ値を残したままp95を算出し、50 ms以下を目標とする。240 fpsでは1フレーム約4.17 msの分解能となる。
+5. 50 msを超える場合は、WASAPIバッファ、音量平滑化、描画タイミングを個別に計測して原因を切り分ける。
 
 ### 更新と設定維持
 
@@ -99,7 +110,7 @@ dotnet run --project spikes\VTool.TechnicalSpike\VTool.TechnicalSpike.csproj --c
 自動診断:
 
 ```powershell
-dotnet run --project spikes\VTool.TechnicalSpike\VTool.TechnicalSpike.csproj --configuration Release -- --diagnostics artifacts\technical-validation-direct3d.json
+dotnet run --project spikes\VTool.TechnicalSpike\VTool.TechnicalSpike.csproj --configuration Release -- --diagnostics artifacts\technical-validation-latency.json
 ```
 
 ## 8. 参考

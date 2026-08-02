@@ -70,6 +70,7 @@ internal sealed class TechnicalDiagnostics(AudioLevelMonitor audio)
                 captureDeviceCount = audio.CaptureDevices().Count,
                 callbacks = audio.CallbackCount,
                 callbackToUiMilliseconds = Math.Round(output.LastUiLatencyMilliseconds, 2),
+                latency = output.AudioLatency,
                 error = audio.LastError,
                 pcLoopback = loopback,
                 stableApiExposesProcessLoopback = typeof(WasapiCapture)

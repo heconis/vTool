@@ -45,7 +45,11 @@ public partial class SettingsWindow : Window
         RenderStatusText.Text = _output.RendererError is null
             ? $"Direct3D描画: {_output.RenderFrames / seconds:F1} fps / {_output.GraphicsAdapter}"
             : $"Direct3D描画エラー: {_output.RendererError}";
-        LatencyStatusText.Text = $"音声コールバック→UI反映: {_output.LastUiLatencyMilliseconds:F1} ms";
+        var latency = _output.AudioLatency;
+        LatencyStatusText.Text = latency.Samples == 0
+            ? "音声→描画遅延: 計測待ち"
+            : $"推定入力→描画 p95: {latency.EstimatedInputToPresentP95Milliseconds:F1} ms "
+              + $"(コールバック後 {latency.CallbackToPresentP95Milliseconds:F1} ms)";
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
