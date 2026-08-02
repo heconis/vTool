@@ -2,7 +2,7 @@
 
 vToolは、キャラクター画像をマイクなどの音声へ反応させ、口パクや簡単な動きとして表示するWindows向けデスクトップアプリです。
 
-現在、このリポジトリでは旧版を全面刷新した`vTool v3.0.0`の設計を進めています。実装と正式な配布物はまだありません。
+現在、このリポジトリでは旧版を全面刷新した`vTool v3.0.0`を開発しています。正式な配布物はまだありません。
 
 ## v3の方針
 
@@ -17,15 +17,30 @@ vToolは、キャラクター画像をマイクなどの音声へ反応させ、
 
 ## 現在の状態
 
-現在は要件・画面・技術方針を確定し、最小技術検証へ移る段階です。
+要件・画面・技術方針と技術検証を終え、製品コードの基盤を実装しました。
 
-次の技術検証では、キャラクター画面と設定画面の分離、PNG表示、マイク入力、音声連動、OBSキャプチャを確認します。
+現在の製品アプリは、設定保存、バックアップ復旧、ログ、単一インスタンス起動を確認する最小画面です。初回セットアップ、音声入力、キャラクター描画は今後の実装で追加します。
+
+## 開発
+
+Windows 11と.NET 10 SDKを使用します。
+
+```powershell
+dotnet restore vTool.sln
+dotnet build vTool.sln --configuration Release --no-restore
+dotnet test vTool.sln --configuration Release --no-build
+dotnet run --project src/VTool.App/VTool.App.csproj
+```
+
+製品アプリを起動すると、設定とログを`%LocalAppData%\vTool`へ保存します。旧版の`settings.db`は読み書きしません。
 
 ## ドキュメント
 
 - [設計ドキュメント一覧](docs/README.md)
 - [製品要件](docs/product-requirements.md)
 - [技術スタックと配布構成](docs/architecture/technology-stack.md)
+- [アプリケーション構成](docs/architecture/application-architecture.md)
+- [実装計画](docs/development/implementation-plan.md)
 - [旧版から読み取った仕様](docs/legacy-specification.md)
 
 画面モックアップは設計確認用であり、正式な製品画像や同梱素材ではありません。リポジトリをPublicへ変更する前に、外部素材とライセンスを再確認します。
