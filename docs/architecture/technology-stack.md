@@ -2,7 +2,7 @@
 
 状態: Accepted
 
-版: 1.3
+版: 1.4
 
 最終更新: 2026-08-02
 
@@ -73,6 +73,20 @@ Python製の旧版からコードを移植するのではなく、旧版仕様�
 
 ## 6. アプリケーション境界
 
+製品コードは次のプロジェクトへ分ける。依存方向と各層の責務の詳細は [アプリケーション構成](application-architecture.md) に従う。
+
+| プロジェクト | 対象 | 主な責務 |
+| --- | --- | --- |
+| `VTool.Core` | `net10.0` | ドメインモデル、ユースケース、外部機能のインターフェース |
+| `VTool.Infrastructure` | `net10.0-windows` | 保存、画像、音声、描画、更新、Windows連携の実装 |
+| `VTool.App` | `net10.0-windows` | WPF画面、ViewModel、アプリケーションの構成 |
+| `VTool.Core.Tests` | `net10.0` | Coreの単体テスト |
+| `VTool.Infrastructure.Tests` | `net10.0-windows` | 保存形式やWindows連携境界のテスト |
+
+技術検証プロジェクトは証拠として残すが、製品プロジェクトから参照しない。
+
+論理的な責務は少なくとも次のように分離する。
+
 実装では少なくとも次の責務を分離する。
 
 | 領域 | 責務 |
@@ -108,6 +122,9 @@ Python製の旧版からコードを移植するのではなく、旧版仕様�
 
 ## 9. 関連
 
+- [アプリケーション構成](application-architecture.md)
+- [プロフィールと保存形式](profile-and-storage.md)
+- [vTool v3実装計画](../development/implementation-plan.md)
 - [技術検証結果](technical-validation.md)
 - [製品要件](../product-requirements.md)
 - [更新確認と手動アップデート](../design/update-flow.md)
@@ -115,6 +132,7 @@ Python製の旧版からコードを移植するのではなく、旧版仕様�
 - [オープンソースライセンス方針](licensing.md)
 - [0014: C#・WPFとGitHub Releasesを採用する](../decisions/0014-windows-technology-and-distribution.md)
 - [0020: 画面透過ではなくキャプチャ用アルファを使用する](../decisions/0020-capture-alpha-not-desktop-transparency.md)
+- [0021: JSONプロフィールと管理下画像を採用する](../decisions/0021-json-profile-and-managed-assets.md)
 - [.NETサポートポリシー](https://learn.microsoft.com/en-us/lifecycle/products/microsoft-net-and-net-core)
 - [WPF概要](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/)
 - [Velopack GitHub Actions](https://docs.velopack.io/distributing/github-actions)

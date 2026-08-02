@@ -1,7 +1,9 @@
 # vTool 製品要件定義書
 
-状態: Draft  
-版: 0.17  
+状態: Accepted
+
+版: 1.0
+
 最終更新: 2026-08-02
 
 関連決定: [0004: 1画像から始める段階的セットアップ](decisions/0004-progressive-onboarding.md)
