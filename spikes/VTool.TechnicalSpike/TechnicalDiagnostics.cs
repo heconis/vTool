@@ -15,7 +15,8 @@ internal sealed class TechnicalDiagnostics(AudioLevelMonitor audio)
         string path,
         MainWindow output,
         bool settingsWindowVisible,
-        LoopbackProbeResult loopback)
+        LoopbackProbeResult loopback,
+        TechnicalSpikeStateStore stateStore)
     {
         var runningSeconds = Math.Max(output.RunningTime.TotalSeconds, 0.001);
         using var process = Process.GetCurrentProcess();
@@ -82,6 +83,8 @@ internal sealed class TechnicalDiagnostics(AudioLevelMonitor audio)
                 velopackVersion,
                 startupHookExecuted = true,
                 githubReleaseRoundTripTested = false,
+                statePath = stateStore.StatePath,
+                persistentState = stateStore.Current,
             },
         };
 

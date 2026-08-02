@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     private readonly AudioLevelMonitor _audio = new();
     private readonly AudioLatencyTracker _audioLatency = new();
     private readonly TechnicalDiagnostics _diagnostics;
+    private readonly TechnicalSpikeStateStore _stateStore;
     private readonly Stopwatch _renderWatch = Stopwatch.StartNew();
     private readonly string? _diagnosticsPath;
     private Direct3DOutputRenderer? _renderer;
@@ -28,9 +29,10 @@ public partial class MainWindow : Window
     private long _lastAudioTimestamp;
     private long _lastPresentedAudioTimestamp;
 
-    public MainWindow(string? diagnosticsPath = null)
+    internal MainWindow(TechnicalSpikeStateStore stateStore, string? diagnosticsPath = null)
     {
         InitializeComponent();
+        _stateStore = stateStore;
         _diagnosticsPath = diagnosticsPath;
         _diagnostics = new TechnicalDiagnostics(_audio);
 
@@ -110,7 +112,8 @@ public partial class MainWindow : Window
                 _diagnosticsPath,
                 this,
                 _settingsWindow is { IsVisible: true },
-                await loopbackProbe);
+                await loopbackProbe,
+                _stateStore);
             Close();
         }
     }
@@ -201,7 +204,7 @@ public partial class MainWindow : Window
     {
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(_audio, this);
+            _settingsWindow = new SettingsWindow(_audio, this, _stateStore);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 

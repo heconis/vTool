@@ -9,7 +9,8 @@ public partial class App : Application
         base.OnStartup(e);
 
         var diagnosticsPath = CommandLineOptions.GetDiagnosticsPath(e.Args);
-        var window = new MainWindow(diagnosticsPath);
+        var stateStore = new TechnicalSpikeStateStore();
+        var window = new MainWindow(stateStore, diagnosticsPath);
         MainWindow = window;
         window.Show();
     }

@@ -7,17 +7,26 @@ public partial class SettingsWindow : Window
 {
     private readonly AudioLevelMonitor _audio;
     private readonly MainWindow _output;
+    private readonly TechnicalSpikeStateStore _stateStore;
+    private readonly GitHubUpdateService _updateService = new();
     private readonly DispatcherTimer _refreshTimer;
     private double _latestLevel;
 
-    internal SettingsWindow(AudioLevelMonitor audio, MainWindow output)
+    internal SettingsWindow(
+        AudioLevelMonitor audio,
+        MainWindow output,
+        TechnicalSpikeStateStore stateStore)
     {
         InitializeComponent();
         _audio = audio;
         _output = output;
+        _stateStore = stateStore;
         _audio.LevelAvailable += OnLevelAvailable;
         DeviceList.ItemsSource = _audio.CaptureDevices();
         ActiveDeviceText.Text = _audio.ActiveDeviceName ?? "利用可能な既定デバイスがありません";
+        PersistenceMarkerText.Text = $"識別子: {_stateStore.Current.PersistenceMarker}";
+        PersistenceValueText.Text = _stateStore.Current.UserValue;
+        UpdateStatusText.Text = "更新は自動適用されません。まず更新を確認してください。";
 
         _refreshTimer = new DispatcherTimer
         {
@@ -53,4 +62,55 @@ public partial class SettingsWindow : Window
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void SavePersistenceButton_Click(object sender, RoutedEventArgs e)
+    {
+        _stateStore.SaveUserValue(PersistenceValueText.Text);
+        PersistenceMarkerText.Text = $"保存しました: {_stateStore.Current.PersistenceMarker}";
+    }
+
+    private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdateButton.IsEnabled = false;
+        ApplyUpdateButton.IsEnabled = false;
+        UpdateStatusText.Text = "GitHub Releasesを確認しています…";
+        try
+        {
+            var result = await _updateService.CheckAsync();
+            UpdateStatusText.Text = result.Message;
+            ApplyUpdateButton.IsEnabled = result.AvailableVersion is not null;
+        }
+        catch (Exception exception)
+        {
+            UpdateStatusText.Text = $"更新確認に失敗しました: {exception.Message}";
+        }
+        finally
+        {
+            CheckUpdateButton.IsEnabled = true;
+        }
+    }
+
+    private async void ApplyUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdateButton.IsEnabled = false;
+        ApplyUpdateButton.IsEnabled = false;
+        UpdateStatusText.Text = "更新をダウンロードしています…";
+        try
+        {
+            await _updateService.DownloadAndApplyAsync(progress =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    UpdateProgress.Value = progress;
+                    UpdateStatusText.Text = $"更新をダウンロードしています… {progress}%";
+                });
+            });
+        }
+        catch (Exception exception)
+        {
+            UpdateStatusText.Text = $"更新に失敗しました。現在のバージョンを継続します: {exception.Message}";
+            CheckUpdateButton.IsEnabled = true;
+            ApplyUpdateButton.IsEnabled = true;
+        }
+    }
 }
