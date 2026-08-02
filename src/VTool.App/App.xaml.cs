@@ -1,8 +1,14 @@
 using System.Windows;
 using System.Windows.Threading;
+using VTool.App.Services;
+using VTool.App.ViewModels;
+using VTool.Core.Models;
 using VTool.Core.Ports;
+using VTool.Infrastructure.Assets;
+using VTool.Infrastructure.Audio;
 using VTool.Infrastructure.Diagnostics;
 using VTool.Infrastructure.Persistence;
+using VTool.Infrastructure.Setup;
 
 namespace VTool.App;
 
@@ -10,7 +16,11 @@ public partial class App : Application
 {
     private SingleInstanceGuard? _singleInstance;
     private RollingFileLogger? _logger;
+    private AppDataPaths? _paths;
     private ApplicationSettingsRepository? _applicationSettingsRepository;
+    private ProfileRepository? _profileRepository;
+    private FirstRunSetupService? _firstRunSetupService;
+    private WasapiMicrophoneMonitor? _audioInputMonitor;
 
     private async void OnStartup(object sender, StartupEventArgs e)
     {
@@ -28,13 +38,15 @@ public partial class App : Application
 
         try
         {
-            var paths = new AppDataPaths();
-            paths.EnsureCreated();
-            _logger = new RollingFileLogger(paths.LogsPath);
+            _paths = new AppDataPaths();
+            _paths.EnsureCreated();
+            _logger = new RollingFileLogger(_paths.LogsPath);
             RegisterExceptionLogging();
-            _logger.Information("application.starting", "vTool product foundation is starting.");
+            _logger.Information("application.starting", "vTool is starting.");
 
-            _applicationSettingsRepository = new ApplicationSettingsRepository(paths);
+            _applicationSettingsRepository = new ApplicationSettingsRepository(_paths);
+            _profileRepository = new ProfileRepository(_paths);
+            _audioInputMonitor = new WasapiMicrophoneMonitor();
             var loadResult = await _applicationSettingsRepository.LoadAsync().ConfigureAwait(true);
             if (loadResult.WasMissing)
             {
@@ -50,10 +62,25 @@ public partial class App : Application
                 _logger.Error("settings.unreadable", $"Application settings could not be read ({loadResult.DiagnosticCode}).");
             }
 
-            var viewModel = new MainWindowViewModel(loadResult);
-            MainWindow = new MainWindow(viewModel);
-            MainWindow.Show();
-            _logger.Information("application.started", "vTool product foundation started.");
+            if (loadResult.Value.Setup.Completed && loadResult.Value.CurrentProfileId is not null)
+            {
+                var outputShown = await TryShowSavedProfileAsync(
+                    loadResult.Value.CurrentProfileId.Value).ConfigureAwait(true);
+                if (!outputShown)
+                {
+                    await ShowFirstRunSetupAsync(loadResult.Value with
+                    {
+                        CurrentProfileId = null,
+                        Setup = loadResult.Value.Setup with { Completed = false },
+                    }).ConfigureAwait(true);
+                }
+            }
+            else
+            {
+                await ShowFirstRunSetupAsync(loadResult.Value).ConfigureAwait(true);
+            }
+
+            _logger.Information("application.started", "vTool started.");
         }
         catch (Exception exception)
         {
@@ -70,6 +97,8 @@ public partial class App : Application
     private void OnExit(object sender, ExitEventArgs e)
     {
         _logger?.Information("application.stopping", "vTool is stopping.");
+        _firstRunSetupService?.Dispose();
+        _audioInputMonitor?.Dispose();
         _applicationSettingsRepository?.Dispose();
         _logger?.Dispose();
         _singleInstance?.Dispose();
@@ -107,5 +136,111 @@ public partial class App : Application
             MessageBoxButton.OK,
             MessageBoxImage.Error);
         e.Handled = true;
+    }
+
+    private async Task ShowFirstRunSetupAsync(ApplicationSettings applicationSettings)
+    {
+        if (_paths is null
+            || _applicationSettingsRepository is null
+            || _profileRepository is null
+            || _audioInputMonitor is null
+            || _logger is null)
+        {
+            throw new InvalidOperationException("Application services are not initialized.");
+        }
+
+        _firstRunSetupService?.Dispose();
+        _firstRunSetupService = new FirstRunSetupService(
+            _paths,
+            _applicationSettingsRepository,
+            _profileRepository,
+            new ManagedImageImporter());
+        var draft = await _firstRunSetupService.LoadDraftAsync().ConfigureAwait(true);
+        var viewModel = new FirstRunSetupViewModel(
+            _firstRunSetupService,
+            _audioInputMonitor,
+            new ImageFilePicker(),
+            _logger,
+            applicationSettings,
+            draft,
+            completion =>
+            {
+                ShowCharacterOutput(completion.Profile, completion.NormalImagePath);
+                return Task.CompletedTask;
+            });
+        MainWindow = new MainWindow(viewModel);
+        MainWindow.Show();
+    }
+
+    private async Task<bool> TryShowSavedProfileAsync(ProfileId profileId)
+    {
+        if (_paths is null || _profileRepository is null || _logger is null)
+        {
+            return false;
+        }
+
+        var loaded = await _profileRepository.LoadAsync(
+            profileId,
+            () => CharacterProfile.CreateDefault("復旧", DateTimeOffset.UtcNow) with
+            {
+                ProfileId = profileId,
+            }).ConfigureAwait(true);
+        if (loaded.Source == RepositoryLoadSource.Defaults)
+        {
+            _logger.Error("profile.unreadable", $"Saved profile could not be read ({loaded.DiagnosticCode}).");
+            return false;
+        }
+
+        var profile = loaded.Value;
+        var expression = profile.Expressions.FirstOrDefault(item => item.ExpressionId == profile.ActiveExpressionId)
+            ?? profile.Expressions.FirstOrDefault(item => item.ExpressionId == profile.BaseExpressionId)
+            ?? profile.Expressions.FirstOrDefault();
+        var normalAssetId = expression?.Images.Normal;
+        var asset = normalAssetId is null
+            ? null
+            : profile.Assets.FirstOrDefault(item => item.AssetId == normalAssetId.Value);
+        if (asset is null)
+        {
+            _logger.Error("profile.imageMissing", "Saved profile does not contain a normal image reference.");
+            return false;
+        }
+
+        var profileDirectory = _paths.GetProfileDirectory(profile.ProfileId);
+        var imagePath = _paths.ResolveContainedRelativePath(profileDirectory, asset.RelativePath);
+        if (!File.Exists(imagePath))
+        {
+            _logger.Error("profile.imageMissing", "Saved profile image file is missing.");
+            return false;
+        }
+
+        ShowCharacterOutput(profile, imagePath);
+        return true;
+    }
+
+    private void ShowCharacterOutput(CharacterProfile profile, string normalImagePath)
+    {
+        if (_audioInputMonitor is null || _logger is null)
+        {
+            throw new InvalidOperationException("Output services are not initialized.");
+        }
+
+        var previousWindow = MainWindow;
+        var viewModel = new CharacterOutputViewModel(
+            profile,
+            normalImagePath,
+            _audioInputMonitor,
+            _logger);
+        var outputWindow = new CharacterOutputWindow(viewModel);
+        MainWindow = outputWindow;
+        outputWindow.Show();
+        if (previousWindow is not null && previousWindow != outputWindow)
+        {
+            previousWindow.Close();
+        }
+
+        outputWindow.StartAudio();
+
+        _firstRunSetupService?.Dispose();
+        _firstRunSetupService = null;
     }
 }

@@ -2,39 +2,349 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="vTool"
-        Width="560"
-        Height="360"
-        MinWidth="480"
-        MinHeight="300"
-        WindowStartupLocation="CenterScreen">
-    <Grid Background="#F7FBFC">
-        <Border Margin="32"
-                Padding="32"
-                Background="White"
-                BorderBrush="#D8E8EC"
-                BorderThickness="1"
-                CornerRadius="16">
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock FontSize="28"
-                           FontWeight="SemiBold"
-                           Foreground="#173B46"
-                           Text="vTool v3" />
-                <TextBlock Margin="0,12,0,0"
-                           FontSize="17"
-                           Foreground="#315965"
-                           Text="製品基盤の準備ができました" />
-                <TextBlock Margin="0,24,0,0"
-                           Foreground="#4D6870"
-                           Text="{Binding Status}"
-                           TextWrapping="Wrap" />
-                <TextBlock Margin="0,8,0,0"
-                           Foreground="#71868C"
-                           Text="{Binding SchemaVersion, StringFormat=設定スキーマ: {0}}" />
-                <TextBlock Margin="0,28,0,0"
-                           Foreground="#71868C"
-                           Text="初回セットアップ画面は次の実装段階で追加します。"
-                           TextWrapping="Wrap" />
+        Width="1200"
+        Height="820"
+        MinWidth="1000"
+        MinHeight="700"
+        Background="White"
+        WindowStartupLocation="CenterScreen"
+        Loaded="OnLoaded"
+        Closing="OnClosing">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="460" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <ScrollViewer Grid.Column="0"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <Grid Margin="42,48,38,36">
+                <StackPanel>
+                    <Grid Width="210" Height="40" HorizontalAlignment="Center">
+                        <Line X1="34" Y1="20" X2="176" Y2="20" Stroke="#1688CE" StrokeThickness="2" />
+                        <Ellipse Width="34" Height="34" HorizontalAlignment="Left">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="#E9EDF0" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsImageStep}" Value="True">
+                                            <Setter Property="Fill" Value="#1688CE" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="1"
+                                   HorizontalAlignment="Left"
+                                   Width="34"
+                                   TextAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   FontSize="15">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#4A555A" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsImageStep}" Value="True">
+                                            <Setter Property="Foreground" Value="White" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Ellipse Width="34" Height="34" HorizontalAlignment="Right">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="#E9EDF0" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMicrophoneStep}" Value="True">
+                                            <Setter Property="Fill" Value="#1688CE" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="2"
+                                   HorizontalAlignment="Right"
+                                   Width="34"
+                                   TextAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   FontSize="15">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#4A555A" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMicrophoneStep}" Value="True">
+                                            <Setter Property="Foreground" Value="White" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+
+                    <StackPanel Margin="0,34,0,0"
+                                Visibility="{Binding IsImageStep, Converter={StaticResource BooleanToVisibility}}">
+                        <TextBlock Text="キャラクター画像を選びましょう"
+                                   FontSize="28"
+                                   FontWeight="SemiBold"
+                                   Foreground="#20282B" />
+                        <TextBlock Margin="0,20,0,0"
+                                   FontSize="16"
+                                   LineHeight="26"
+                                   Foreground="#34474D"
+                                   Text="まずは1枚だけで大丈夫です。&#x0a;口パクやまばたきは後から追加できます。" />
+
+                        <Grid Margin="0,30,0,0"
+                              Height="300"
+                              Visibility="{Binding HasImage, Converter={StaticResource InverseBooleanToVisibility}}"
+                              AllowDrop="True"
+                              DragOver="OnImageDragOver"
+                              Drop="OnImageDrop">
+                            <Rectangle RadiusX="10"
+                                       RadiusY="10"
+                                       Stroke="#70B7E5"
+                                       StrokeThickness="2"
+                                       StrokeDashArray="5,4"
+                                       Fill="#FBFDFF" />
+                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <TextBlock Text="画像"
+                                           FontSize="22"
+                                           FontWeight="SemiBold"
+                                           Foreground="#1688CE"
+                                           HorizontalAlignment="Center" />
+                                <TextBlock Margin="0,24,0,0"
+                                           Text="ここに画像をドロップ"
+                                           FontSize="18"
+                                           FontWeight="SemiBold"
+                                           Foreground="#253338"
+                                           HorizontalAlignment="Center" />
+                                <Button Margin="0,8,0,0"
+                                        Content="またはクリックして画像を選ぶ"
+                                        Command="{Binding ChooseImageCommand}"
+                                        Style="{StaticResource LinkButton}" />
+                                <TextBlock Margin="0,22,0,0"
+                                           Text="PNG・JPG・GIF"
+                                           FontSize="14"
+                                           Foreground="#748287"
+                                           HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Margin="0,28,0,0"
+                                Padding="20"
+                                BorderBrush="#B8CDD6"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Visibility="{Binding HasImage, Converter={StaticResource BooleanToVisibility}}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <Border Width="132" Height="132" BorderBrush="#D5E1E6" BorderThickness="1" CornerRadius="8">
+                                    <Image Source="{Binding PreviewImage}" Stretch="Uniform" Margin="8" />
+                                </Border>
+                                <TextBlock Margin="0,12,0,0"
+                                           Text="{Binding ImageFileName}"
+                                           FontSize="16"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           MaxWidth="310" />
+                                <TextBlock Margin="0,5,0,0"
+                                           Text="{Binding ImageDetails}"
+                                           Foreground="#748287" />
+                                <TextBlock Margin="0,12,0,0"
+                                           Text="画像を読み込みました"
+                                           Foreground="#087FC4" />
+                                <Button Margin="0,14,0,0"
+                                        Width="170"
+                                        Height="42"
+                                        Content="画像を変更"
+                                        Command="{Binding ChooseImageCommand}"
+                                        Style="{StaticResource SecondaryButton}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Margin="0,18,0,0"
+                                Padding="12"
+                                Background="#FFF5F3"
+                                BorderBrush="#E7A89C"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibility}}">
+                            <TextBlock Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
+                        </Border>
+
+                        <Button Margin="0,24,0,0"
+                                Content="次へ"
+                                Command="{Binding NextCommand}"
+                                Style="{StaticResource PrimaryButton}" />
+                    </StackPanel>
+
+                    <StackPanel Margin="0,34,0,0"
+                                Visibility="{Binding IsMicrophoneStep, Converter={StaticResource BooleanToVisibility}}">
+                        <TextBlock Text="使うマイクを選びましょう"
+                                   FontSize="28"
+                                   FontWeight="SemiBold"
+                                   Foreground="#20282B" />
+                        <TextBlock Margin="0,20,0,0"
+                                   FontSize="16"
+                                   LineHeight="26"
+                                   Foreground="#34474D"
+                                   Text="話しかけると、プレビューが明るくなって&#x0a;小さくジャンプします。" />
+
+                        <ComboBox Margin="0,26,0,0"
+                                  Height="50"
+                                  Padding="12,0"
+                                  ItemsSource="{Binding Microphones}"
+                                  SelectedItem="{Binding SelectedMicrophone}"
+                                  DisplayMemberPath="DisplayName"
+                                  IsEnabled="{Binding HasMicrophones}"
+                                  FontSize="15" />
+
+                        <ProgressBar Margin="0,24,0,0"
+                                     Height="18"
+                                     Minimum="0"
+                                     Maximum="1"
+                                     Value="{Binding AudioLevel, Mode=OneWay}"
+                                     Foreground="#62BA35"
+                                     Background="#E6EAEC" />
+                        <TextBlock Margin="0,14,0,0"
+                                   Text="{Binding VoiceStatus}"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center"
+                                   Foreground="#38525B" />
+
+                        <Border Margin="0,18,0,0"
+                                Padding="14"
+                                Background="#FFF9ED"
+                                BorderBrush="#E6BD68"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Visibility="{Binding HasMicrophones, Converter={StaticResource InverseBooleanToVisibility}}">
+                            <StackPanel>
+                                <TextBlock Text="マイクが見つかりませんでした"
+                                           FontWeight="SemiBold"
+                                           Foreground="#784E08" />
+                                <TextBlock Margin="0,5,0,0"
+                                           Text="接続を確認して、もう一度お試しください。"
+                                           Foreground="#664E25" />
+                                <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
+                                    <Button Content="もう一度探す"
+                                            Command="{Binding RescanMicrophonesCommand}"
+                                            Style="{StaticResource SecondaryButton}"
+                                            Height="38" />
+                                    <Button Margin="12,0,0,0"
+                                            Content="マイクが表示されない場合"
+                                            Style="{StaticResource LinkButton}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Margin="0,18,0,0"
+                                Padding="12"
+                                Background="#FFF5F3"
+                                BorderBrush="#E7A89C"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibility}}">
+                            <TextBlock Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
+                        </Border>
+
+                        <TextBlock Margin="0,22,0,0"
+                                   Text="音声はこのPC内で処理され、録音や送信はされません。"
+                                   Foreground="#566C74"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Margin="0,16,0,0"
+                                   Text="開始後は、キャラクター画面をダブルクリックすると詳しい設定を開けます。"
+                                   Foreground="#566C74"
+                                   TextWrapping="Wrap" />
+
+                        <Button Margin="0,24,0,0"
+                                Content="この設定ではじめる"
+                                Command="{Binding FinishCommand}"
+                                Style="{StaticResource PrimaryButton}"
+                                Visibility="{Binding HasMicrophones, Converter={StaticResource BooleanToVisibility}}" />
+                        <Button Margin="0,24,0,0"
+                                Content="マイクはあとで設定する"
+                                Command="{Binding SkipMicrophoneCommand}"
+                                Style="{StaticResource PrimaryButton}"
+                                Visibility="{Binding HasMicrophones, Converter={StaticResource InverseBooleanToVisibility}}" />
+                        <Button Margin="0,12,0,0"
+                                Content="戻る"
+                                Command="{Binding BackCommand}"
+                                Style="{StaticResource SecondaryButton}" />
+                        <Button Margin="0,14,0,0"
+                                Content="マイクはあとで設定する"
+                                Command="{Binding SkipMicrophoneCommand}"
+                                Style="{StaticResource LinkButton}"
+                                Visibility="{Binding HasMicrophones, Converter={StaticResource BooleanToVisibility}}" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <Grid Grid.Column="1" Background="#EFF9FE" ClipToBounds="True">
+            <Border HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Margin="30"
+                    Padding="16,7"
+                    BorderBrush="#9EC7DC"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                <TextBlock Foreground="#345965">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="プレビュー" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsMicrophoneStep}" Value="True">
+                                    <Setter Property="Text" Value="ライブプレビュー" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Border>
+
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding HasImage, Converter={StaticResource InverseBooleanToVisibility}}">
+                <Border Width="92" Height="76" BorderBrush="#A9CDE1" BorderThickness="5" CornerRadius="12" />
+                <TextBlock Margin="0,30,0,0"
+                           Text="画像を選ぶと、ここにプレビューが表示されます"
+                           FontSize="16"
+                           Foreground="#72878F" />
             </StackPanel>
-        </Border>
+
+            <Image Source="{Binding PreviewImage}"
+                   Stretch="Uniform"
+                   Margin="90,120,90,90"
+                   Opacity="{Binding PreviewOpacity}"
+                   Visibility="{Binding HasImage, Converter={StaticResource BooleanToVisibility}}"
+                   RenderOptions.BitmapScalingMode="HighQuality">
+                <Image.RenderTransform>
+                    <TranslateTransform Y="{Binding PreviewOffsetY}" />
+                </Image.RenderTransform>
+            </Image>
+
+            <TextBlock HorizontalAlignment="Center"
+                       VerticalAlignment="Bottom"
+                       Margin="30"
+                       Text="マイクなしで静止表示として始められます"
+                       Foreground="#61777F">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsMicrophoneStep}" Value="True" />
+                                    <Condition Binding="{Binding HasMicrophones}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Grid>
     </Grid>
 </Window>

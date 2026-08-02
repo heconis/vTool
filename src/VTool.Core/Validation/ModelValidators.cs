@@ -217,3 +217,49 @@ public static partial class CharacterProfileValidator
         return string.Create(CultureInfo.InvariantCulture, $"{string.Join('+', modifiers)}+{hotkey.Key}");
     }
 }
+
+public static class FirstRunDraftValidator
+{
+    public static void Validate(FirstRunDraft draft)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        ApplicationSettingsValidator.EnsureSupportedSchema(
+            "first-run draft",
+            draft.SchemaVersion,
+            FirstRunDraft.CurrentSchemaVersion);
+
+        var errors = new List<string>();
+        if (draft.UpdatedAtUtc.Offset != TimeSpan.Zero)
+        {
+            errors.Add("First-run draft timestamp must be UTC.");
+        }
+
+        if (draft.LastStep == SetupStep.Microphone && draft.NormalImage is null)
+        {
+            errors.Add("The microphone step requires a selected image.");
+        }
+
+        if (draft.NormalImage is not null)
+        {
+            var profile = CharacterProfile.CreateDefault("draft-validation", draft.UpdatedAtUtc) with
+            {
+                ProfileId = draft.ProfileId,
+                Assets = [draft.NormalImage],
+            };
+            var expression = profile.Expressions[0] with
+            {
+                Images = new ExpressionImages { Normal = draft.NormalImage.AssetId },
+            };
+            CharacterProfileValidator.Validate(profile with { Expressions = [expression] });
+        }
+
+        if (draft.Microphone is not null
+            && (string.IsNullOrWhiteSpace(draft.Microphone.EndpointId)
+                || string.IsNullOrWhiteSpace(draft.Microphone.DisplayName)))
+        {
+            errors.Add("Selected microphone requires an endpoint ID and display name.");
+        }
+
+        ApplicationSettingsValidator.ThrowIfInvalid(errors);
+    }
+}

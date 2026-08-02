@@ -1,0 +1,22 @@
+<Window x:Class="VTool.App.CharacterOutputWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="vTool - キャラクター"
+        Width="960"
+        Height="720"
+        MinWidth="480"
+        MinHeight="360"
+        Background="#EAF5FF"
+        WindowStartupLocation="CenterScreen">
+    <Grid ClipToBounds="True">
+        <Image Source="{Binding CharacterImage}"
+               Stretch="Uniform"
+               Margin="32"
+               Opacity="{Binding PreviewOpacity}"
+               RenderOptions.BitmapScalingMode="HighQuality">
+            <Image.RenderTransform>
+                <TranslateTransform Y="{Binding PreviewOffsetY}" />
+            </Image.RenderTransform>
+        </Image>
+    </Grid>
+</Window>

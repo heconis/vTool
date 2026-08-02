@@ -158,6 +158,7 @@ public sealed record AudioEndpointSettings
 
 public enum AudioEndpointSelection
 {
+    NotConfigured,
     SystemDefault,
     Specific,
 }
