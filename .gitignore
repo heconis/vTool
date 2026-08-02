@@ -1,0 +1,42 @@
+# Visual Studio / .NET
+.vs/
+bin/
+obj/
+artifacts/
+TestResults/
+publish/
+Releases/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+*.nupkg
+*.snupkg
+*.coverage
+*.coveragexml
+
+# IDE and OS-local files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+secrets/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+tmp/
+
+# Local legacy source kept only for specification and migration research
+legacy/
