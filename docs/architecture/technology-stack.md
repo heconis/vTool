@@ -1,7 +1,9 @@
 # 技術スタックと配布構成
 
-状態: Accepted  
-版: 1.2  
+状態: Accepted
+
+版: 1.3
+
 最終更新: 2026-08-02
 
 ## 1. 目的
@@ -15,6 +17,7 @@ Windows 11向けvToolを軽量かつ安定して動作させ、設定画面、�
 | 言語 | C# | Windows APIとの連携と保守性を優先する |
 | ランタイム | .NET 10 LTS | `win-x64`向け自己完結型として配布する |
 | デスクトップUI | WPF | 設定画面とキャラクター出力を別のトップレベルウィンドウとして実装する |
+| キャラクター描画 | Direct3D 11（Vortice.Windows） | 標準ウィンドウ枠を維持し、OBSゲームキャプチャへアルファを渡す |
 | インストール・更新 | Velopack | ユーザー単位のインストールと利用者操作による更新を扱う |
 | ソース管理 | 公開GitHubリポジトリ | ソースコード、Issue、リリース履歴を公開する |
 | 更新配布元 | GitHub Releases | 安定版のインストーラーと更新パッケージを公開する |
@@ -94,8 +97,9 @@ Python製の旧版からコードを移植するのではなく、旧版仕様�
 
 本実装へ入る前に、最小構成の試作で次を確認する。
 
-- WPFの出力ウィンドウをOBSのウィンドウキャプチャとゲームキャプチャから安定して選択できること。
+- WPFの標準出力ウィンドウとDirect3D 11描画をOBSのウィンドウキャプチャとゲームキャプチャから安定して選択できること。
 - 出力ウィンドウだけを取り込んだ場合に、設定画面とWindows通知が混入しないこと。
+- 出力画面は黒く表示しながら、ゲームキャプチャの`透過を許可`で背景アルファが適用されること。
 - 透過PNGの切り替え、明暗、ジャンプ、拡大縮小を行っても目標性能を満たせること。
 - マイク入力から画像反映までの遅延が目標範囲に収まること。
 - VelopackからGitHub Releases上のテスト版を確認し、更新後も設定を維持できること。
@@ -104,11 +108,13 @@ Python製の旧版からコードを移植するのではなく、旧版仕様�
 
 ## 9. 関連
 
+- [技術検証結果](technical-validation.md)
 - [製品要件](../product-requirements.md)
 - [更新確認と手動アップデート](../design/update-flow.md)
 - [コード署名とSmartScreen対応](code-signing.md)
 - [オープンソースライセンス方針](licensing.md)
 - [0014: C#・WPFとGitHub Releasesを採用する](../decisions/0014-windows-technology-and-distribution.md)
+- [0020: 画面透過ではなくキャプチャ用アルファを使用する](../decisions/0020-capture-alpha-not-desktop-transparency.md)
 - [.NETサポートポリシー](https://learn.microsoft.com/en-us/lifecycle/products/microsoft-net-and-net-core)
 - [WPF概要](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/)
 - [Velopack GitHub Actions](https://docs.velopack.io/distributing/github-actions)
