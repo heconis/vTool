@@ -17,9 +17,20 @@ internal readonly record struct RenderState(
     float OffsetX,
     float OffsetY);
 
-internal readonly record struct AlphaInspection(byte BackgroundAlpha, byte CharacterAlpha)
+internal readonly record struct AlphaInspection(
+    byte BackgroundAlpha,
+    byte CharacterAlpha,
+    int ContentWidth,
+    int ContentHeight,
+    double ContentAspectRatio,
+    double WidthCoverage,
+    double HeightCoverage)
 {
-    public bool Passed => BackgroundAlpha == 0 && CharacterAlpha > 0;
+    public bool Passed => BackgroundAlpha == 0
+        && CharacterAlpha > 0
+        && WidthCoverage is > 0.1 and < 0.9
+        && HeightCoverage is > 0.2 and < 0.95
+        && ContentAspectRatio is > 0.4 and < 1.5;
 }
 
 internal sealed class Direct3DOutputRenderer : IDisposable
@@ -209,7 +220,7 @@ internal sealed class Direct3DOutputRenderer : IDisposable
                 Animation = new Vector4(state.AudioLevel, state.Time, state.Scale, (float)_width / _height),
                 Placement = new Vector4(state.OffsetX, state.OffsetY, 0, 0),
             };
-            _context.UpdateSubresource(constants, _constantBuffer);
+            UpdateConstants(constants);
             _context.OMSetRenderTargets(_renderTarget);
             _context.RSSetViewport(0, 0, _width, _height);
             _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
@@ -230,7 +241,7 @@ internal sealed class Direct3DOutputRenderer : IDisposable
         }
     }
 
-    public AlphaInspection? InspectAlpha()
+    public unsafe AlphaInspection? InspectAlpha()
     {
         if (_backBuffer is null || _width < 1 || _height < 1)
         {
@@ -251,11 +262,59 @@ internal sealed class Direct3DOutputRenderer : IDisposable
             var backgroundAlpha = Marshal.ReadByte(mapped.DataPointer, 3);
             var centerOffset = checked((int)((_height / 2 * mapped.RowPitch) + (_width / 2 * 4) + 3));
             var characterAlpha = Marshal.ReadByte(mapped.DataPointer, centerOffset);
-            return new AlphaInspection(backgroundAlpha, characterAlpha);
+            var left = _width;
+            var top = _height;
+            var right = -1;
+            var bottom = -1;
+
+            for (var y = 0; y < _height; y++)
+            {
+                var row = (byte*)mapped.DataPointer + (y * mapped.RowPitch);
+                for (var x = 0; x < _width; x++)
+                {
+                    if (row[(x * 4) + 3] <= 8)
+                    {
+                        continue;
+                    }
+
+                    left = Math.Min(left, x);
+                    top = Math.Min(top, y);
+                    right = Math.Max(right, x);
+                    bottom = Math.Max(bottom, y);
+                }
+            }
+
+            var contentWidth = right >= left ? right - left + 1 : 0;
+            var contentHeight = bottom >= top ? bottom - top + 1 : 0;
+            return new AlphaInspection(
+                backgroundAlpha,
+                characterAlpha,
+                contentWidth,
+                contentHeight,
+                contentHeight == 0 ? 0 : Math.Round((double)contentWidth / contentHeight, 3),
+                Math.Round((double)contentWidth / _width, 3),
+                Math.Round((double)contentHeight / _height, 3));
         }
         finally
         {
             _context.Unmap(staging, 0);
+        }
+    }
+
+    private unsafe void UpdateConstants(ShaderConstants constants)
+    {
+        var mapped = _context.Map(
+            _constantBuffer,
+            0,
+            MapMode.WriteDiscard,
+            Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            *(ShaderConstants*)mapped.DataPointer = constants;
+        }
+        finally
+        {
+            _context.Unmap(_constantBuffer, 0);
         }
     }
 

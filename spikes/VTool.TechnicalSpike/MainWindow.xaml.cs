@@ -22,7 +22,7 @@ public partial class MainWindow : Window
     private double _level;
     private float _offsetX;
     private float _offsetY;
-    private float _scale = 1;
+    private float _scale = 0.75f;
     private bool _dragging;
     private long _lastAudioTimestamp;
 
