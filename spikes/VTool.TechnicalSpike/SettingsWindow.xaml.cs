@@ -26,7 +26,8 @@ public partial class SettingsWindow : Window
         ActiveDeviceText.Text = _audio.ActiveDeviceName ?? "利用可能な既定デバイスがありません";
         PersistenceMarkerText.Text = $"識別子: {_stateStore.Current.PersistenceMarker}";
         PersistenceValueText.Text = _stateStore.Current.UserValue;
-        UpdateStatusText.Text = "更新は自動適用されません。まず更新を確認してください。";
+        UpdateStatusText.Text = _stateStore.Current.UpdateResultMessage
+            ?? "更新は自動適用されません。まず更新を確認してください。";
 
         _refreshTimer = new DispatcherTimer
         {
@@ -101,14 +102,16 @@ public partial class SettingsWindow : Window
         UpdateStatusText.Text = "更新をダウンロードしています…";
         try
         {
-            await _updateService.DownloadAndApplyAsync(progress =>
-            {
-                Dispatcher.Invoke(() =>
+            await _updateService.DownloadAndApplyAsync(
+                progress =>
                 {
-                    UpdateProgress.Value = progress;
-                    UpdateStatusText.Text = $"更新をダウンロードしています… {progress}%";
-                });
-            });
+                    Dispatcher.Invoke(() =>
+                    {
+                        UpdateProgress.Value = progress;
+                        UpdateStatusText.Text = $"更新をダウンロードしています… {progress}%";
+                    });
+                },
+                targetVersion => _stateStore.RecordUpdateAttempt(targetVersion));
         }
         catch (Exception exception)
         {

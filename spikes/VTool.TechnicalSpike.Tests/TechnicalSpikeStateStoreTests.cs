@@ -28,4 +28,53 @@ public sealed class TechnicalSpikeStateStoreTests
             }
         }
     }
+
+    [Fact]
+    public void FailedUpdateAttemptIsReportedOnTheNextLaunch()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "vtool-state-test", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "state.json");
+        try
+        {
+            var beforeRestart = new TechnicalSpikeStateStore(path, "0.3.1");
+            beforeRestart.RecordUpdateAttempt("0.3.2");
+
+            var afterRestart = new TechnicalSpikeStateStore(path, "0.3.1");
+
+            Assert.Null(afterRestart.Current.PendingUpdateVersion);
+            Assert.Contains("アップデートできませんでした", afterRestart.Current.UpdateResultMessage);
+            Assert.Contains("v0.3.1", afterRestart.Current.UpdateResultMessage);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void SuccessfulUpdateAttemptIsReportedOnTheNextLaunch()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "vtool-state-test", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "state.json");
+        try
+        {
+            var beforeRestart = new TechnicalSpikeStateStore(path, "0.3.1");
+            beforeRestart.RecordUpdateAttempt("0.3.2");
+
+            var afterRestart = new TechnicalSpikeStateStore(path, "0.3.2.0");
+
+            Assert.Null(afterRestart.Current.PendingUpdateVersion);
+            Assert.Equal("v0.3.2.0へのアップデートが完了しました。", afterRestart.Current.UpdateResultMessage);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+    }
 }

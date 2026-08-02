@@ -42,7 +42,7 @@ internal sealed class GitHubUpdateService
             $"v{availableVersion} を利用できます。適用はボタンを押すまで開始しません。");
     }
 
-    public async Task DownloadAndApplyAsync(Action<int> progress)
+    public async Task DownloadAndApplyAsync(Action<int> progress, Action<string> beforeApply)
     {
         if (_manager is null || _pendingUpdate is null)
         {
@@ -50,6 +50,9 @@ internal sealed class GitHubUpdateService
         }
 
         await _manager.DownloadUpdatesAsync(_pendingUpdate, progress);
-        _manager.ApplyUpdatesAndRestart(_pendingUpdate);
+        var targetRelease = _pendingUpdate.TargetFullRelease;
+        beforeApply(targetRelease.Version.ToString());
+        _manager.WaitExitThenApplyUpdates(targetRelease, silent: true, restart: true);
+        Environment.Exit(0);
     }
 }
