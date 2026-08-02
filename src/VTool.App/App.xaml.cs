@@ -21,9 +21,11 @@ public partial class App : Application
     private ProfileRepository? _profileRepository;
     private FirstRunSetupService? _firstRunSetupService;
     private WasapiMicrophoneMonitor? _audioInputMonitor;
+    private string? _alphaDiagnosticsPath;
 
     private async void OnStartup(object sender, StartupEventArgs e)
     {
+        _alphaDiagnosticsPath = GetOptionValue(e.Args, "--alpha-diagnostics");
         _singleInstance = SingleInstanceGuard.TryAcquire("Local\\heconis.vTool.v3");
         if (_singleInstance is null)
         {
@@ -64,8 +66,7 @@ public partial class App : Application
 
             if (loadResult.Value.Setup.Completed && loadResult.Value.CurrentProfileId is not null)
             {
-                var outputShown = await TryShowSavedProfileAsync(
-                    loadResult.Value.CurrentProfileId.Value).ConfigureAwait(true);
+                var outputShown = await TryShowSavedProfileAsync(loadResult.Value).ConfigureAwait(true);
                 if (!outputShown)
                 {
                     await ShowFirstRunSetupAsync(loadResult.Value with
@@ -165,19 +166,25 @@ public partial class App : Application
             draft,
             completion =>
             {
-                ShowCharacterOutput(completion.Profile, completion.NormalImagePath);
+                ShowCharacterOutput(
+                    completion.Profile,
+                    completion.ApplicationSettings,
+                    completion.NormalImagePath);
                 return Task.CompletedTask;
             });
         MainWindow = new MainWindow(viewModel);
         MainWindow.Show();
     }
 
-    private async Task<bool> TryShowSavedProfileAsync(ProfileId profileId)
+    private async Task<bool> TryShowSavedProfileAsync(ApplicationSettings applicationSettings)
     {
         if (_paths is null || _profileRepository is null || _logger is null)
         {
             return false;
         }
+
+        var profileId = applicationSettings.CurrentProfileId
+            ?? throw new InvalidOperationException("Completed setup requires a current profile.");
 
         var loaded = await _profileRepository.LoadAsync(
             profileId,
@@ -213,13 +220,19 @@ public partial class App : Application
             return false;
         }
 
-        ShowCharacterOutput(profile, imagePath);
+        ShowCharacterOutput(profile, applicationSettings, imagePath);
         return true;
     }
 
-    private void ShowCharacterOutput(CharacterProfile profile, string normalImagePath)
+    private void ShowCharacterOutput(
+        CharacterProfile profile,
+        ApplicationSettings applicationSettings,
+        string normalImagePath)
     {
-        if (_audioInputMonitor is null || _logger is null)
+        if (_audioInputMonitor is null
+            || _applicationSettingsRepository is null
+            || _profileRepository is null
+            || _logger is null)
         {
             throw new InvalidOperationException("Output services are not initialized.");
         }
@@ -227,10 +240,13 @@ public partial class App : Application
         var previousWindow = MainWindow;
         var viewModel = new CharacterOutputViewModel(
             profile,
+            applicationSettings,
             normalImagePath,
             _audioInputMonitor,
+            _applicationSettingsRepository,
+            _profileRepository,
             _logger);
-        var outputWindow = new CharacterOutputWindow(viewModel);
+        var outputWindow = new CharacterOutputWindow(viewModel, _alphaDiagnosticsPath);
         MainWindow = outputWindow;
         outputWindow.Show();
         if (previousWindow is not null && previousWindow != outputWindow)
@@ -242,5 +258,18 @@ public partial class App : Application
 
         _firstRunSetupService?.Dispose();
         _firstRunSetupService = null;
+    }
+
+    private static string? GetOptionValue(IReadOnlyList<string> arguments, string option)
+    {
+        for (var index = 0; index + 1 < arguments.Count; index++)
+        {
+            if (string.Equals(arguments[index], option, StringComparison.Ordinal))
+            {
+                return Path.GetFullPath(arguments[index + 1]);
+            }
+        }
+
+        return null;
     }
 }

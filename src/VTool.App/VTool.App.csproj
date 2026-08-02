@@ -10,9 +10,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
     <ProjectReference Include="..\VTool.Core\VTool.Core.csproj" />
     <ProjectReference Include="..\VTool.Infrastructure\VTool.Infrastructure.csproj" />
   </ItemGroup>

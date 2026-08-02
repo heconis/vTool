@@ -1,5 +1,11 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using System.Text.Json;
+using VTool.App.Rendering;
 using VTool.App.ViewModels;
 
 namespace VTool.App;
@@ -7,16 +13,318 @@ namespace VTool.App;
 public partial class CharacterOutputWindow : Window
 {
     private readonly CharacterOutputViewModel _viewModel;
+    private readonly string? _alphaDiagnosticsPath;
+    private readonly DispatcherTimer _avatarSaveTimer;
+    private readonly DispatcherTimer _windowSaveTimer;
+    private Direct3DCharacterRenderer? _renderer;
+    private SettingsWindow? _settingsWindow;
+    private Point _pointerStart;
+    private Point _lastPointer;
+    private Point _lastClickPosition;
+    private long _lastClickTimestamp;
+    private bool _pointerPressed;
+    private bool _dragging;
+    private bool _loaded;
+    private WindowState _lastVisibleWindowState = WindowState.Normal;
 
-    public CharacterOutputWindow(CharacterOutputViewModel viewModel)
+    public CharacterOutputWindow(CharacterOutputViewModel viewModel, string? alphaDiagnosticsPath = null)
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+        _alphaDiagnosticsPath = alphaDiagnosticsPath;
         InitializeComponent();
         DataContext = viewModel;
+        WindowPlacementController.Restore(this, viewModel.InitialWindowPlacement);
+        _lastVisibleWindowState = WindowState;
+
+        _avatarSaveTimer = CreateDebounceTimer(TimeSpan.FromMilliseconds(450), SaveAvatarAsync);
+        _windowSaveTimer = CreateDebounceTimer(TimeSpan.FromMilliseconds(600), SaveWindowAsync);
+        SourceInitialized += OnSourceInitialized;
+        Loaded += OnLoaded;
+        Closed += OnClosed;
         Closing += OnClosing;
+        SizeChanged += OnWindowPlacementChanged;
+        LocationChanged += OnWindowPlacementChanged;
+        StateChanged += OnWindowStateChanged;
+        PreviewMouseLeftButtonDown += OnMouseLeftButtonDown;
+        PreviewMouseMove += OnMouseMove;
+        PreviewMouseLeftButtonUp += OnMouseLeftButtonUp;
+        PreviewMouseWheel += OnMouseWheel;
     }
 
     public void StartAudio() => _viewModel.StartAudio();
 
-    private void OnClosing(object? sender, CancelEventArgs e) => _viewModel.Dispose();
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        var helper = new WindowInteropHelper(this);
+        WindowStyleController.DisableMinimize(helper.Handle);
+        HwndSource.FromHwnd(helper.Handle)?.AddHook(WindowMessageHook);
+        try
+        {
+            _renderer = new Direct3DCharacterRenderer(helper.Handle, _viewModel.CharacterImage);
+            FallbackImage.Visibility = Visibility.Collapsed;
+            ResizeRenderer();
+        }
+        catch (Exception exception)
+        {
+            _renderer?.Dispose();
+            _renderer = null;
+            FallbackImage.Visibility = Visibility.Visible;
+            _viewModel.LogRendererFailure(exception);
+        }
+    }
+
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        _loaded = true;
+        CompositionTarget.Rendering += RenderFrame;
+        if (_alphaDiagnosticsPath is not null)
+        {
+            await WriteAlphaDiagnosticsAsync(_alphaDiagnosticsPath).ConfigureAwait(true);
+        }
+    }
+
+    private IntPtr WindowMessageHook(
+        IntPtr hwnd,
+        int message,
+        IntPtr wParam,
+        IntPtr lParam,
+        ref bool handled)
+    {
+        if (WindowStyleController.IsMinimizeRequest(message, wParam))
+        {
+            handled = true;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void RenderFrame(object? sender, EventArgs e)
+    {
+        ResizeRenderer();
+        _renderer?.Render(_viewModel.CreateRenderState());
+    }
+
+    private void ResizeRenderer()
+    {
+        if (_renderer is null)
+        {
+            return;
+        }
+
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero
+            && WindowStyleController.TryGetClientSize(handle, out var width, out var height))
+        {
+            _renderer.Resize(width, height);
+        }
+    }
+
+    private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var current = e.GetPosition(this);
+        var timestamp = Environment.TickCount64;
+        var isDoubleClick = e.ClickCount > 1
+            || (_lastClickTimestamp > 0
+                && timestamp - _lastClickTimestamp <= WindowStyleController.DoubleClickTime
+                && Math.Abs(current.X - _lastClickPosition.X) <= WindowStyleController.DoubleClickWidth
+                && Math.Abs(current.Y - _lastClickPosition.Y) <= WindowStyleController.DoubleClickHeight);
+        if (isDoubleClick)
+        {
+            _lastClickTimestamp = 0;
+            _pointerPressed = false;
+            _dragging = false;
+            ReleaseMouseCapture();
+            ShowSettings();
+            e.Handled = true;
+            return;
+        }
+
+        _lastClickTimestamp = timestamp;
+        _lastClickPosition = current;
+
+        if (_viewModel.Avatar.Locked)
+        {
+            return;
+        }
+
+        _pointerPressed = true;
+        _pointerStart = current;
+        _lastPointer = _pointerStart;
+        CaptureMouse();
+    }
+
+    private void OnMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_pointerPressed || e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+
+        var current = e.GetPosition(this);
+        if (!_dragging
+            && Math.Abs(current.X - _pointerStart.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(current.Y - _pointerStart.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        _dragging = true;
+        _viewModel.MoveAvatar(
+            (current.X - _lastPointer.X) / Math.Max(ActualWidth, 1),
+            (current.Y - _lastPointer.Y) / Math.Max(ActualHeight, 1));
+        _lastPointer = current;
+    }
+
+    private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        var shouldSave = _dragging;
+        _pointerPressed = false;
+        _dragging = false;
+        ReleaseMouseCapture();
+        if (shouldSave)
+        {
+            RestartTimer(_avatarSaveTimer);
+        }
+    }
+
+    private void OnMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        _viewModel.ScaleAvatar(e.Delta / 120d);
+        RestartTimer(_avatarSaveTimer);
+        e.Handled = true;
+    }
+
+    private void ShowSettings()
+    {
+        if (_settingsWindow is null)
+        {
+            _settingsWindow = new SettingsWindow(_viewModel) { Owner = this };
+            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        }
+
+        if (!_settingsWindow.IsVisible)
+        {
+            _settingsWindow.Show();
+        }
+
+        if (_settingsWindow.WindowState == WindowState.Minimized)
+        {
+            _settingsWindow.WindowState = WindowState.Normal;
+        }
+
+        _settingsWindow.Activate();
+    }
+
+    private void OnWindowPlacementChanged(object? sender, EventArgs e)
+    {
+        if (!_loaded || WindowState == WindowState.Minimized)
+        {
+            return;
+        }
+
+        RestartTimer(_windowSaveTimer);
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = _lastVisibleWindowState;
+            return;
+        }
+
+        _lastVisibleWindowState = WindowState;
+        OnWindowPlacementChanged(sender, e);
+    }
+
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        _avatarSaveTimer.Stop();
+        _windowSaveTimer.Stop();
+        var placement = WindowPlacementController.Capture(this);
+        while (!Task.Run(() => _viewModel.SaveAllAsync(placement)).GetAwaiter().GetResult())
+        {
+            var retry = MessageBox.Show(
+                "設定を保存できませんでした。もう一度保存しますか？\n\n「いいえ」を選ぶと、今回の変更を保存せず終了します。",
+                "vTool",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (retry == MessageBoxResult.Yes)
+            {
+                continue;
+            }
+
+            break;
+        }
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        CompositionTarget.Rendering -= RenderFrame;
+        _avatarSaveTimer.Stop();
+        _windowSaveTimer.Stop();
+        _settingsWindow?.Close();
+        _renderer?.Dispose();
+        _viewModel.Dispose();
+    }
+
+    private async Task WriteAlphaDiagnosticsAsync(string path)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(true);
+        var renderer = _renderer;
+        if (renderer is null)
+        {
+            await File.WriteAllTextAsync(
+                path,
+                JsonSerializer.Serialize(new { passed = false, error = "rendererUnavailable" })).ConfigureAwait(true);
+            Close();
+            return;
+        }
+
+        var transparent = _viewModel.CreateRenderState() with
+        {
+            BackgroundMode = VTool.Core.Models.BackgroundMode.Transparent,
+        };
+        renderer.Render(transparent);
+        renderer.Render(transparent);
+        renderer.Render(transparent);
+        var inspection = renderer.InspectAlpha();
+        var result = new
+        {
+            passed = inspection?.Passed == true && renderer.FrameCount > 10,
+            backgroundAlpha = inspection?.BackgroundAlpha,
+            characterAlpha = inspection?.CharacterAlpha,
+            frameCount = renderer.FrameCount,
+            rendererError = renderer.LastError,
+        };
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(
+            path,
+            JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true })).ConfigureAwait(true);
+        Close();
+    }
+
+    private async Task SaveAvatarAsync() =>
+        await _viewModel.SaveAvatarAsync().ConfigureAwait(true);
+
+    private async Task SaveWindowAsync() =>
+        await _viewModel.SaveWindowPlacementAsync(
+            WindowPlacementController.Capture(this)).ConfigureAwait(true);
+
+    private static DispatcherTimer CreateDebounceTimer(TimeSpan interval, Func<Task> action)
+    {
+        var timer = new DispatcherTimer { Interval = interval };
+        timer.Tick += async (_, _) =>
+        {
+            timer.Stop();
+            await action().ConfigureAwait(true);
+        };
+        return timer;
+    }
+
+    private static void RestartTimer(DispatcherTimer timer)
+    {
+        timer.Stop();
+        timer.Start();
+    }
 }
