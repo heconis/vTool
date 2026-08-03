@@ -21,6 +21,7 @@ public partial class App : Application
     private ProfileRepository? _profileRepository;
     private FirstRunSetupService? _firstRunSetupService;
     private WasapiMicrophoneMonitor? _audioInputMonitor;
+    private TaskTrayService? _taskTrayService;
     private string? _alphaDiagnosticsPath;
 
     private async void OnStartup(object sender, StartupEventArgs e)
@@ -99,6 +100,7 @@ public partial class App : Application
     {
         _logger?.Information("application.stopping", "vTool is stopping.");
         _firstRunSetupService?.Dispose();
+        _taskTrayService?.Dispose();
         _audioInputMonitor?.Dispose();
         _applicationSettingsRepository?.Dispose();
         _logger?.Dispose();
@@ -232,6 +234,7 @@ public partial class App : Application
         if (_audioInputMonitor is null
             || _applicationSettingsRepository is null
             || _profileRepository is null
+            || _paths is null
             || _logger is null)
         {
             throw new InvalidOperationException("Output services are not initialized.");
@@ -245,6 +248,8 @@ public partial class App : Application
             _audioInputMonitor,
             _applicationSettingsRepository,
             _profileRepository,
+            _paths,
+            new ManagedImageImporter(),
             _logger);
         var outputWindow = new CharacterOutputWindow(viewModel, _alphaDiagnosticsPath);
         MainWindow = outputWindow;
@@ -255,6 +260,11 @@ public partial class App : Application
         }
 
         outputWindow.StartAudio();
+
+        _taskTrayService?.Dispose();
+        _taskTrayService = new TaskTrayService(
+            () => Dispatcher.Invoke(outputWindow.ShowSettings),
+            () => Dispatcher.Invoke(outputWindow.Close));
 
         _firstRunSetupService?.Dispose();
         _firstRunSetupService = null;
