@@ -32,27 +32,126 @@ public partial class SettingsWindow : Window
     {
         _viewModel.RefreshMicrophones();
         UpdateBackgroundColorSwatch();
-        ShowSection(_viewModel.InitialSettingsSection != SettingsSection.BackgroundDisplay);
+        ShowSection(_viewModel.InitialSettingsSection);
     }
 
     private async void OnEasyNavigationClick(object sender, RoutedEventArgs e)
     {
-        ShowSection(showEasy: true);
+        ShowSection(SettingsSection.Easy);
         await _viewModel.SelectSettingsSectionAsync(SettingsSection.Easy).ConfigureAwait(true);
+    }
+
+    private async void OnExpressionsNavigationClick(object sender, RoutedEventArgs e)
+    {
+        ShowSection(SettingsSection.Expressions);
+        await _viewModel.SelectSettingsSectionAsync(SettingsSection.Expressions).ConfigureAwait(true);
     }
 
     private async void OnBackgroundNavigationClick(object sender, RoutedEventArgs e)
     {
-        ShowSection(showEasy: false);
+        ShowSection(SettingsSection.BackgroundDisplay);
         await _viewModel.SelectSettingsSectionAsync(SettingsSection.BackgroundDisplay).ConfigureAwait(true);
     }
 
-    private void ShowSection(bool showEasy)
+    private void ShowSection(SettingsSection section)
     {
-        EasyPanel.Visibility = showEasy ? Visibility.Visible : Visibility.Collapsed;
-        BackgroundPanel.Visibility = showEasy ? Visibility.Collapsed : Visibility.Visible;
-        EasyNavigation.FontWeight = showEasy ? FontWeights.SemiBold : FontWeights.Normal;
-        BackgroundNavigation.FontWeight = showEasy ? FontWeights.Normal : FontWeights.SemiBold;
+        if (section is SettingsSection.Advanced)
+        {
+            section = SettingsSection.Easy;
+        }
+
+        EasyPanel.Visibility = section == SettingsSection.Easy ? Visibility.Visible : Visibility.Collapsed;
+        ExpressionsPanel.Visibility = section == SettingsSection.Expressions ? Visibility.Visible : Visibility.Collapsed;
+        BackgroundPanel.Visibility = section == SettingsSection.BackgroundDisplay ? Visibility.Visible : Visibility.Collapsed;
+        EasyNavigation.FontWeight = section == SettingsSection.Easy ? FontWeights.SemiBold : FontWeights.Normal;
+        ExpressionsNavigation.FontWeight = section == SettingsSection.Expressions ? FontWeights.SemiBold : FontWeights.Normal;
+        BackgroundNavigation.FontWeight = section == SettingsSection.BackgroundDisplay
+            ? FontWeights.SemiBold
+            : FontWeights.Normal;
+    }
+
+    private async void OnAddExpressionClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ExpressionNameDialog(
+            "表情を追加",
+            "笑顔",
+            _viewModel.Expressions.Select(item => item.Name))
+        { Owner = this };
+        if (dialog.ShowDialog() == true)
+        {
+            await _viewModel.AddExpressionAsync(dialog.ExpressionName).ConfigureAwait(true);
+        }
+    }
+
+    private async void OnRenameExpressionClick(object sender, RoutedEventArgs e)
+    {
+        var current = _viewModel.SelectedExpression;
+        if (current is null)
+        {
+            return;
+        }
+
+        var dialog = new ExpressionNameDialog(
+            "表情名を変更",
+            current.Name,
+            _viewModel.Expressions
+                .Where(item => item.ExpressionId != current.ExpressionId)
+                .Select(item => item.Name))
+        { Owner = this };
+        if (dialog.ShowDialog() == true)
+        {
+            await _viewModel.RenameSelectedExpressionAsync(dialog.ExpressionName).ConfigureAwait(true);
+        }
+    }
+
+    private async void OnDeleteExpressionClick(object sender, RoutedEventArgs e)
+    {
+        var current = _viewModel.SelectedExpression;
+        if (current is null || !_viewModel.CanDeleteExpression)
+        {
+            return;
+        }
+
+        var result = MessageBox.Show(
+            $"表情「{current.Name}」を削除しますか？\n\nこの表情の画像割り当ては削除されますが、元の画像ファイルは削除されません。",
+            "vTool - 表情を削除",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Question,
+            MessageBoxResult.Cancel);
+        if (result == MessageBoxResult.OK)
+        {
+            await _viewModel.DeleteSelectedExpressionAsync().ConfigureAwait(true);
+        }
+    }
+
+    private async void OnMoveExpressionUpClick(object sender, RoutedEventArgs e) =>
+        await _viewModel.MoveSelectedExpressionAsync(-1).ConfigureAwait(true);
+
+    private async void OnMoveExpressionDownClick(object sender, RoutedEventArgs e) =>
+        await _viewModel.MoveSelectedExpressionAsync(1).ConfigureAwait(true);
+
+    private async void OnChooseExpressionImageClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string roleName }
+            || !Enum.TryParse<ExpressionImageRole>(roleName, out var role))
+        {
+            return;
+        }
+
+        var path = _imageFilePicker.PickImage();
+        if (path is not null)
+        {
+            await _viewModel.AssignExpressionImageAsync(role, path).ConfigureAwait(true);
+        }
+    }
+
+    private async void OnClearExpressionImageClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string roleName }
+            && Enum.TryParse<ExpressionImageRole>(roleName, out var role))
+        {
+            await _viewModel.ClearExpressionImageAsync(role).ConfigureAwait(true);
+        }
     }
 
     private async void OnChangeImageClick(object sender, RoutedEventArgs e)

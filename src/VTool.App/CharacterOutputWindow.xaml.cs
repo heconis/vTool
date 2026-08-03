@@ -17,6 +17,7 @@ public partial class CharacterOutputWindow : Window
     private readonly DispatcherTimer _avatarSaveTimer;
     private readonly DispatcherTimer _windowSaveTimer;
     private Direct3DCharacterRenderer? _renderer;
+    private GlobalHotkeyController? _hotkeys;
     private SettingsWindow? _settingsWindow;
     private Point _pointerStart;
     private Point _lastPointer;
@@ -50,6 +51,7 @@ public partial class CharacterOutputWindow : Window
         PreviewMouseLeftButtonUp += OnMouseLeftButtonUp;
         PreviewMouseWheel += OnMouseWheel;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.ExpressionHotkeysChanged += OnExpressionHotkeysChanged;
     }
 
     public void StartAudio() => _viewModel.StartAudio();
@@ -59,6 +61,8 @@ public partial class CharacterOutputWindow : Window
         var helper = new WindowInteropHelper(this);
         WindowStyleController.DisableMinimize(helper.Handle);
         HwndSource.FromHwnd(helper.Handle)?.AddHook(WindowMessageHook);
+        _hotkeys = new GlobalHotkeyController(helper.Handle);
+        RebuildHotkeys();
         try
         {
             _renderer = new Direct3DCharacterRenderer(helper.Handle, _viewModel.CharacterImage);
@@ -95,12 +99,19 @@ public partial class CharacterOutputWindow : Window
         {
             handled = true;
         }
+        else if (message == GlobalHotkeyController.HotkeyMessage
+            && _hotkeys?.TryResolve(wParam, out var expressionId) == true)
+        {
+            _viewModel.SelectExpressionFromHotkey(expressionId);
+            handled = true;
+        }
 
         return IntPtr.Zero;
     }
 
     private void RenderFrame(object? sender, EventArgs e)
     {
+        _viewModel.AdvanceAnimation();
         ResizeRenderer();
         _renderer?.Render(_viewModel.CreateRenderState());
     }
@@ -266,8 +277,21 @@ public partial class CharacterOutputWindow : Window
         _windowSaveTimer.Stop();
         _settingsWindow?.Close();
         _renderer?.Dispose();
+        _hotkeys?.Dispose();
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.ExpressionHotkeysChanged -= OnExpressionHotkeysChanged;
         _viewModel.Dispose();
+    }
+
+    private void OnExpressionHotkeysChanged(object? sender, EventArgs e) => RebuildHotkeys();
+
+    private void RebuildHotkeys()
+    {
+        if (_hotkeys is not null)
+        {
+            _viewModel.LogHotkeyRegistrationFailures(
+                _hotkeys.Rebuild(_viewModel.DefaultExpressionHotkeys));
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -280,9 +304,13 @@ public partial class CharacterOutputWindow : Window
         var handle = new WindowInteropHelper(this).Handle;
         try
         {
-            var replacement = new Direct3DCharacterRenderer(handle, _viewModel.CharacterImage);
-            _renderer?.Dispose();
-            _renderer = replacement;
+            if (_renderer is null)
+            {
+                FallbackImage.Visibility = Visibility.Visible;
+                return;
+            }
+
+            _renderer.UpdateAvatarImage(_viewModel.CharacterImage);
             FallbackImage.Visibility = Visibility.Collapsed;
             ResizeRenderer();
         }
