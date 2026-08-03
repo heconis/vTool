@@ -49,6 +49,7 @@ public partial class CharacterOutputWindow : Window
         PreviewMouseMove += OnMouseMove;
         PreviewMouseLeftButtonUp += OnMouseLeftButtonUp;
         PreviewMouseWheel += OnMouseWheel;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
     public void StartAudio() => _viewModel.StartAudio();
@@ -194,7 +195,7 @@ public partial class CharacterOutputWindow : Window
         e.Handled = true;
     }
 
-    private void ShowSettings()
+    public void ShowSettings()
     {
         if (_settingsWindow is null)
         {
@@ -265,7 +266,31 @@ public partial class CharacterOutputWindow : Window
         _windowSaveTimer.Stop();
         _settingsWindow?.Close();
         _renderer?.Dispose();
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.Dispose();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(CharacterOutputViewModel.CharacterImage))
+        {
+            return;
+        }
+
+        var handle = new WindowInteropHelper(this).Handle;
+        try
+        {
+            var replacement = new Direct3DCharacterRenderer(handle, _viewModel.CharacterImage);
+            _renderer?.Dispose();
+            _renderer = replacement;
+            FallbackImage.Visibility = Visibility.Collapsed;
+            ResizeRenderer();
+        }
+        catch (Exception exception)
+        {
+            _viewModel.LogRendererFailure(exception);
+            FallbackImage.Visibility = Visibility.Visible;
+        }
     }
 
     private async Task WriteAlphaDiagnosticsAsync(string path)
