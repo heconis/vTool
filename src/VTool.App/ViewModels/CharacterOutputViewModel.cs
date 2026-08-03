@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Numerics;
 using System.Globalization;
 using System.Windows;
@@ -10,11 +11,14 @@ using VTool.Core.Ports;
 using VTool.Infrastructure.Assets;
 using VTool.Infrastructure.Diagnostics;
 using VTool.Infrastructure.Persistence;
+using CharacterExpression = VTool.Core.Models.Expression;
 
 namespace VTool.App.ViewModels;
 
 public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 {
+    public event EventHandler? ExpressionHotkeysChanged;
+
     private readonly IAudioInputMonitor _audioInputMonitor;
     private readonly ApplicationSettingsRepository _applicationSettingsRepository;
     private readonly ProfileRepository _profileRepository;
@@ -23,6 +27,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private readonly ManagedImageImporter _imageImporter;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private readonly bool _reducedMotion;
+    private readonly Stopwatch _animationClock = Stopwatch.StartNew();
+    private readonly Dictionary<AssetId, BitmapSource> _availableImages = [];
     private CharacterProfile _profile;
     private CharacterProfile _lastSavedProfile;
     private ApplicationSettings _applicationSettings;
@@ -43,6 +49,11 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private AudioInputDevice? _selectedMicrophone;
     private string _voiceStatus = "待機中";
     private bool _suppressMicrophoneSelection;
+    private bool _suppressExpressionSelection;
+    private CharacterExpression? _selectedExpression;
+    private MouthPose _mouthPose;
+    private bool _isBlinking;
+    private double _breathingOffsetY;
     private bool _disposed;
 
     public CharacterOutputViewModel(
@@ -69,7 +80,10 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _avatar = profile.Display.Avatar;
         _reducedMotion = profile.Motion.ReducedMotion || !SystemParameters.ClientAreaAnimation;
         _characterImage = BitmapLoader.Load(normalImagePath);
+        LoadAvailableImages();
         _imageFileName = FindNormalAsset(profile)?.OriginalFileName ?? Path.GetFileName(normalImagePath);
+        RefreshExpressions();
+        UpdateResolvedImage();
         _audioInputMonitor.LevelChanged += OnAudioLevelChanged;
     }
 
@@ -86,6 +100,64 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     }
 
     public ObservableCollection<AudioInputDevice> Microphones { get; } = [];
+
+    public ObservableCollection<CharacterExpression> Expressions { get; } = [];
+
+    public CharacterExpression? SelectedExpression
+    {
+        get => _selectedExpression;
+        set
+        {
+            if (!SetProperty(ref _selectedExpression, value)
+                || value is null
+                || _suppressExpressionSelection
+                || value.ExpressionId == _profile.ActiveExpressionId)
+            {
+                return;
+            }
+
+            _profile = ExpressionEditor.Select(_profile, value.ExpressionId);
+            MarkProfileChanged();
+            NotifyExpressionDetailsChanged();
+            UpdateResolvedImage();
+            _ = SaveProfileCoreAsync(CancellationToken.None);
+        }
+    }
+
+    public bool CanDeleteExpression => Expressions.Count > 1;
+
+    public IEnumerable<(ExpressionId ExpressionId, string Key)> DefaultExpressionHotkeys =>
+        _profile.Expressions
+            .Where(item => item.Hotkey is { Modifiers.Count: 1 } hotkey
+                && hotkey.Modifiers[0] == HotkeyModifier.Alt)
+            .Select(item => (item.ExpressionId, item.Hotkey!.Key));
+
+    public string CurrentExpressionName => _selectedExpression?.Name ?? "通常";
+
+    public string SelectedExpressionHotkeyText => _selectedExpression?.Hotkey is { } hotkey
+        ? $"ショートカット：{string.Join(" + ", hotkey.Modifiers.Select(FormatModifier))} + {FormatKey(hotkey.Key)}"
+        : "ショートカット：未設定";
+
+    public string CurrentMouthText => _mouthPose switch
+    {
+        MouthPose.Silent => "現在の口：通常",
+        MouthPose.Small => "現在の口：小",
+        MouthPose.Standard => "現在の口：標準",
+        MouthPose.Large => "現在の口：大",
+        _ => "現在の口：通常",
+    };
+
+    public string NormalImageName => GetAssignedImageName(ExpressionImageRole.Normal);
+
+    public string MouthStandardImageName => GetAssignedImageName(ExpressionImageRole.MouthStandard);
+
+    public string EyesClosedIdleImageName => GetAssignedImageName(ExpressionImageRole.EyesClosedIdle);
+
+    public string MouthSmallImageName => GetAssignedImageName(ExpressionImageRole.MouthSmall);
+
+    public string MouthLargeImageName => GetAssignedImageName(ExpressionImageRole.MouthLarge);
+
+    public string EyesClosedSpeakingImageName => GetAssignedImageName(ExpressionImageRole.EyesClosedSpeaking);
 
     public AudioInputDevice? SelectedMicrophone
     {
@@ -115,7 +187,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public double PreviewOpacity => _reactionBrightness;
 
-    public double PreviewOffsetY => _reactionOffsetY;
+    public double PreviewOffsetY => _reactionOffsetY + _breathingOffsetY;
 
     public bool IsSaving
     {
@@ -219,6 +291,77 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsBlinkEnabled
+    {
+        get => _profile.Motion.BlinkEnabled;
+        set
+        {
+            if (_profile.Motion.BlinkEnabled == value)
+            {
+                return;
+            }
+
+            _profile = _profile with { Motion = _profile.Motion with { BlinkEnabled = value } };
+            MarkProfileChanged();
+            OnPropertyChanged();
+            UpdateResolvedImage();
+            _ = SaveProfileCoreAsync(CancellationToken.None);
+        }
+    }
+
+    public bool IsBreathingEnabled
+    {
+        get => _profile.Motion.BreathingEnabled;
+        set
+        {
+            if (_profile.Motion.BreathingEnabled == value)
+            {
+                return;
+            }
+
+            _profile = _profile with { Motion = _profile.Motion with { BreathingEnabled = value } };
+            MarkProfileChanged();
+            OnPropertyChanged();
+            _ = SaveProfileCoreAsync(CancellationToken.None);
+        }
+    }
+
+    public int BlinkFrequencyIndex
+    {
+        get => (int)_profile.Motion.BlinkFrequency;
+        set
+        {
+            if (!Enum.IsDefined(typeof(Frequency), value)
+                || _profile.Motion.BlinkFrequency == (Frequency)value)
+            {
+                return;
+            }
+
+            _profile = _profile with { Motion = _profile.Motion with { BlinkFrequency = (Frequency)value } };
+            MarkProfileChanged();
+            OnPropertyChanged();
+            _ = SaveProfileCoreAsync(CancellationToken.None);
+        }
+    }
+
+    public int BreathingStrengthIndex
+    {
+        get => (int)_profile.Motion.BreathingStrength;
+        set
+        {
+            if (!Enum.IsDefined(typeof(Strength), value)
+                || _profile.Motion.BreathingStrength == (Strength)value)
+            {
+                return;
+            }
+
+            _profile = _profile with { Motion = _profile.Motion with { BreathingStrength = (Strength)value } };
+            MarkProfileChanged();
+            OnPropertyChanged();
+            _ = SaveProfileCoreAsync(CancellationToken.None);
+        }
+    }
+
     public bool IsAvatarLocked
     {
         get => _avatar.Locked;
@@ -286,34 +429,102 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
     }
 
-    public async Task<bool> ChangeImageAsync(string sourcePath, CancellationToken cancellationToken = default)
+    public Task<bool> ChangeImageAsync(string sourcePath, CancellationToken cancellationToken = default) =>
+        AssignExpressionImageAsync(ExpressionImageRole.Normal, sourcePath, cancellationToken);
+
+    public async Task<bool> AddExpressionAsync(string name, CancellationToken cancellationToken = default)
     {
+        try
+        {
+            OperationError = null;
+            return await ApplyProfileUpdateAsync(
+                ExpressionEditor.Add(_profile, name),
+                cancellationToken).ConfigureAwait(true);
+        }
+        catch (ArgumentException)
+        {
+            OperationError = "表情名は重複しない1～30文字で入力してください。";
+            return false;
+        }
+    }
+
+    public async Task<bool> RenameSelectedExpressionAsync(
+        string name,
+        CancellationToken cancellationToken = default)
+    {
+        if (_selectedExpression is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            OperationError = null;
+            return await ApplyProfileUpdateAsync(
+                ExpressionEditor.Rename(_profile, _selectedExpression.ExpressionId, name),
+                cancellationToken).ConfigureAwait(true);
+        }
+        catch (ArgumentException)
+        {
+            OperationError = "表情名は重複しない1～30文字で入力してください。";
+            return false;
+        }
+    }
+
+    public Task<bool> DeleteSelectedExpressionAsync(CancellationToken cancellationToken = default) =>
+        _selectedExpression is null || !CanDeleteExpression
+            ? Task.FromResult(false)
+            : ApplyProfileUpdateAsync(
+                ExpressionEditor.Delete(_profile, _selectedExpression.ExpressionId),
+                cancellationToken);
+
+    public Task<bool> MoveSelectedExpressionAsync(
+        int direction,
+        CancellationToken cancellationToken = default) => _selectedExpression is null
+            ? Task.FromResult(false)
+            : ApplyProfileUpdateAsync(
+                ExpressionEditor.Move(_profile, _selectedExpression.ExpressionId, direction),
+                cancellationToken);
+
+    public async Task<bool> AssignExpressionImageAsync(
+        ExpressionImageRole role,
+        string sourcePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (_selectedExpression is null)
+        {
+            return false;
+        }
+
         OperationError = null;
-        ManagedAsset? imported = null;
-        var previousProfile = _profile;
         try
         {
             var profileDirectory = _paths.GetProfileDirectory(_profile.ProfileId);
-            imported = await _imageImporter.ImportAsync(
+            var imported = await _imageImporter.ImportAsync(
                 sourcePath,
                 _paths.GetProfileAssetsDirectory(_profile.ProfileId),
                 cancellationToken).ConfigureAwait(true);
             var imagePath = _paths.ResolveContainedRelativePath(profileDirectory, imported.RelativePath);
             var replacement = BitmapLoader.Load(imagePath);
-            _profile = QuickSettingsEditor.ReplaceActiveNormalImage(_profile, imported);
-            MarkProfileChanged();
-            if (!await SaveProfileCoreAsync(cancellationToken).ConfigureAwait(true))
+            var updated = ExpressionEditor.AssignImage(
+                _profile,
+                _selectedExpression.ExpressionId,
+                role,
+                imported);
+            if (!await ApplyProfileUpdateAsync(updated, cancellationToken).ConfigureAwait(true))
             {
-                _profile = previousProfile;
-                _profileRevision = _savedProfileRevision;
-                _profileSaveFailed = false;
                 TryDelete(imagePath);
-                OperationError = "画像を保存できませんでした。もう一度お試しください。";
                 return false;
             }
 
-            CharacterImage = replacement;
-            ImageFileName = imported.OriginalFileName;
+            _availableImages[imported.AssetId] = replacement;
+            if (role == ExpressionImageRole.Normal)
+            {
+                ImageFileName = imported.OriginalFileName;
+            }
+
+            NotifyExpressionDetailsChanged();
+            UpdateResolvedImage();
             return true;
         }
         catch (ImageImportException exception)
@@ -330,10 +541,18 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         catch (Exception exception)
         {
             OperationError = "画像を変更できませんでした。もう一度お試しください。";
-            _logger.Error("settings.imageChangeFailed", "Could not replace character image.", exception);
+            _logger.Error("settings.imageChangeFailed", "Could not change an expression image.", exception);
             return false;
         }
     }
+
+    public Task<bool> ClearExpressionImageAsync(
+        ExpressionImageRole role,
+        CancellationToken cancellationToken = default) => _selectedExpression is null
+            ? Task.FromResult(false)
+            : ApplyProfileUpdateAsync(
+                ExpressionEditor.ClearImage(_profile, _selectedExpression.ExpressionId, role),
+                cancellationToken);
 
     public void SetBackgroundColor(byte red, byte green, byte blue)
     {
@@ -373,6 +592,23 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     internal void LogRendererFailure(Exception exception) =>
         _logger.Error("output.rendererFailed", "Direct3D output is unavailable; using WPF fallback.", exception);
 
+    internal void LogHotkeyRegistrationFailures(IReadOnlyList<string> keys)
+    {
+        if (keys.Count > 0)
+        {
+            _logger.Warning("hotkey.registrationFailed", $"Could not register Alt hotkeys: {string.Join(", ", keys)}");
+        }
+    }
+
+    public void SelectExpressionFromHotkey(ExpressionId expressionId)
+    {
+        var expression = Expressions.FirstOrDefault(item => item.ExpressionId == expressionId);
+        if (expression is not null)
+        {
+            SelectedExpression = expression;
+        }
+    }
+
     internal CharacterRenderState CreateRenderState()
     {
         var renderProfile = _profileSaveFailed ? _lastSavedProfile : _profile;
@@ -383,9 +619,31 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             (float)renderAvatar.OffsetX,
             (float)renderAvatar.OffsetY,
             (float)_reactionBrightness,
-            (float)(_reactionOffsetY / 720d),
+            (float)((_reactionOffsetY + _breathingOffsetY) / 720d),
             renderProfile.Display.BackgroundMode,
             background);
+    }
+
+    public void AdvanceAnimation()
+    {
+        var motion = (_profileSaveFailed ? _lastSavedProfile : _profile).Motion;
+        var elapsed = _animationClock.Elapsed;
+        var blinking = AvatarAnimationCalculator.IsBlinking(
+            elapsed,
+            motion.BlinkEnabled,
+            motion.BlinkFrequency);
+        _breathingOffsetY = AvatarAnimationCalculator.BreathingOffset(
+            elapsed,
+            motion.BreathingEnabled,
+            motion.BreathingStrength,
+            _reducedMotion);
+        if (_isBlinking != blinking)
+        {
+            _isBlinking = blinking;
+            UpdateResolvedImage();
+        }
+
+        OnPropertyChanged(nameof(PreviewOffsetY));
     }
 
     public void MoveAvatar(double normalizedX, double normalizedY)
@@ -557,6 +815,13 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             _reactionBrightness = motion.BrightnessEnabled ? reaction.Brightness : 1;
             _reactionOffsetY = motion.JumpEnabled ? reaction.OffsetY : 0;
             VoiceStatus = reaction.VoiceDetected ? "声を検出しました" : "待機中";
+            var pose = VoicePoseClassifier.Classify(AudioLevel, _profile.Audio.Thresholds, _mouthPose);
+            if (_mouthPose != pose)
+            {
+                _mouthPose = pose;
+                OnPropertyChanged(nameof(CurrentMouthText));
+                UpdateResolvedImage();
+            }
             OnPropertyChanged(nameof(PreviewOpacity));
             OnPropertyChanged(nameof(PreviewOffsetY));
         });
@@ -599,6 +864,147 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSaveError));
         OnPropertyChanged(nameof(SaveStatusText));
     }
+
+    private async Task<bool> ApplyProfileUpdateAsync(
+        CharacterProfile updated,
+        CancellationToken cancellationToken)
+    {
+        var previous = _profile;
+        _profile = updated;
+        MarkProfileChanged();
+        if (!await SaveProfileCoreAsync(cancellationToken).ConfigureAwait(true))
+        {
+            _profile = previous;
+            _profileRevision = _savedProfileRevision;
+            _profileSaveFailed = false;
+            OperationError = "設定を保存できませんでした。もう一度お試しください。";
+            NotifySaveStateChanged();
+            RefreshExpressions();
+            UpdateResolvedImage();
+            return false;
+        }
+
+        RefreshExpressions();
+        UpdateResolvedImage();
+        return true;
+    }
+
+    private void LoadAvailableImages()
+    {
+        var profileDirectory = _paths.GetProfileDirectory(_profile.ProfileId);
+        var knownNormal = FindNormalAsset(_profile);
+        if (knownNormal is not null)
+        {
+            _availableImages[knownNormal.AssetId] = _characterImage;
+        }
+
+        foreach (var asset in _profile.Assets)
+        {
+            if (_availableImages.ContainsKey(asset.AssetId))
+            {
+                continue;
+            }
+
+            try
+            {
+                var path = _paths.ResolveContainedRelativePath(profileDirectory, asset.RelativePath);
+                if (File.Exists(path))
+                {
+                    _availableImages[asset.AssetId] = BitmapLoader.Load(path);
+                }
+            }
+            catch (Exception exception)
+            {
+                _logger.Warning("output.assetUnavailable", $"Could not load asset {asset.AssetId}: {exception.Message}");
+            }
+        }
+    }
+
+    private void RefreshExpressions()
+    {
+        _suppressExpressionSelection = true;
+        Expressions.Clear();
+        foreach (var expression in _profile.Expressions.OrderBy(item => item.SortOrder))
+        {
+            Expressions.Add(expression);
+        }
+
+        SelectedExpression = Expressions.FirstOrDefault(item => item.ExpressionId == _profile.ActiveExpressionId)
+            ?? Expressions.FirstOrDefault();
+        _suppressExpressionSelection = false;
+        NotifyExpressionDetailsChanged();
+        ExpressionHotkeysChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void NotifyExpressionDetailsChanged()
+    {
+        OnPropertyChanged(nameof(CanDeleteExpression));
+        OnPropertyChanged(nameof(CurrentExpressionName));
+        OnPropertyChanged(nameof(SelectedExpressionHotkeyText));
+        OnPropertyChanged(nameof(NormalImageName));
+        OnPropertyChanged(nameof(MouthStandardImageName));
+        OnPropertyChanged(nameof(EyesClosedIdleImageName));
+        OnPropertyChanged(nameof(MouthSmallImageName));
+        OnPropertyChanged(nameof(MouthLargeImageName));
+        OnPropertyChanged(nameof(EyesClosedSpeakingImageName));
+        OnPropertyChanged(nameof(IsBlinkEnabled));
+        OnPropertyChanged(nameof(IsBreathingEnabled));
+        OnPropertyChanged(nameof(BlinkFrequencyIndex));
+        OnPropertyChanged(nameof(BreathingStrengthIndex));
+        ImageFileName = GetAssignedImageName(ExpressionImageRole.Normal);
+    }
+
+    private string GetAssignedImageName(ExpressionImageRole role)
+    {
+        if (_selectedExpression is null)
+        {
+            return "未設定";
+        }
+
+        var assetId = GetAssignedAssetId(_selectedExpression.Images, role);
+        return assetId is { } id
+            ? _profile.Assets.FirstOrDefault(item => item.AssetId == id)?.OriginalFileName ?? "読み込めません"
+            : role == ExpressionImageRole.Normal ? "未設定（基準表情で表示）" : "未設定（自動で補います）";
+    }
+
+    private void UpdateResolvedImage()
+    {
+        var resolved = AvatarStateResolver.Resolve(
+            _profileSaveFailed ? _lastSavedProfile : _profile,
+            _mouthPose,
+            _isBlinking,
+            assetId => _availableImages.ContainsKey(assetId));
+        if (resolved.AssetId is { } assetId
+            && _availableImages.TryGetValue(assetId, out var image)
+            && !ReferenceEquals(CharacterImage, image))
+        {
+            CharacterImage = image;
+        }
+    }
+
+    private static AssetId? GetAssignedAssetId(ExpressionImages images, ExpressionImageRole role) => role switch
+    {
+        ExpressionImageRole.Normal => images.Normal,
+        ExpressionImageRole.MouthSmall => images.MouthSmall,
+        ExpressionImageRole.MouthStandard => images.MouthStandard,
+        ExpressionImageRole.MouthLarge => images.MouthLarge,
+        ExpressionImageRole.EyesClosedIdle => images.EyesClosedIdle,
+        ExpressionImageRole.EyesClosedSpeaking => images.EyesClosedSpeaking,
+        _ => null,
+    };
+
+    private static string FormatModifier(HotkeyModifier modifier) => modifier switch
+    {
+        HotkeyModifier.Control => "Ctrl",
+        HotkeyModifier.Alt => "Alt",
+        HotkeyModifier.Shift => "Shift",
+        HotkeyModifier.Windows => "Windows",
+        _ => modifier.ToString(),
+    };
+
+    private static string FormatKey(string key) => key.Length == 2 && key[0] is 'd' or 'D'
+        ? key[1].ToString()
+        : key;
 
     private static AudioInputDevice? ResolveSelectedMicrophone(
         IReadOnlyList<AudioInputDevice> devices,

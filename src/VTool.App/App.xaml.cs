@@ -201,20 +201,35 @@ public partial class App : Application
         }
 
         var profile = loaded.Value;
-        var expression = profile.Expressions.FirstOrDefault(item => item.ExpressionId == profile.ActiveExpressionId)
-            ?? profile.Expressions.FirstOrDefault(item => item.ExpressionId == profile.BaseExpressionId)
-            ?? profile.Expressions.FirstOrDefault();
-        var normalAssetId = expression?.Images.Normal;
-        var asset = normalAssetId is null
-            ? null
-            : profile.Assets.FirstOrDefault(item => item.AssetId == normalAssetId.Value);
+        var profileDirectory = _paths.GetProfileDirectory(profile.ProfileId);
+        bool IsAvailable(AssetId assetId)
+        {
+            try
+            {
+                var candidate = profile.Assets.FirstOrDefault(item => item.AssetId == assetId);
+                return candidate is not null
+                    && File.Exists(_paths.ResolveContainedRelativePath(profileDirectory, candidate.RelativePath));
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        var resolved = AvatarStateResolver.Resolve(
+            profile,
+            MouthPose.Silent,
+            blinking: false,
+            IsAvailable);
+        var asset = resolved.AssetId is { } assetId
+            ? profile.Assets.FirstOrDefault(item => item.AssetId == assetId)
+            : null;
         if (asset is null)
         {
             _logger.Error("profile.imageMissing", "Saved profile does not contain a normal image reference.");
             return false;
         }
 
-        var profileDirectory = _paths.GetProfileDirectory(profile.ProfileId);
         var imagePath = _paths.ResolveContainedRelativePath(profileDirectory, asset.RelativePath);
         if (!File.Exists(imagePath))
         {

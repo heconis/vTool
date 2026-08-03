@@ -100,10 +100,10 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
     private readonly ID3D11VertexShader _vertexShader;
     private readonly ID3D11PixelShader _pixelShader;
     private readonly ID3D11Buffer _constantBuffer;
-    private readonly ID3D11Texture2D _avatarTexture;
-    private readonly ID3D11ShaderResourceView _avatarView;
+    private readonly Dictionary<BitmapSource, AvatarTexture> _avatarTextures =
+        new(ReferenceEqualityComparer.Instance);
     private readonly ID3D11SamplerState _sampler;
-    private readonly float _imageAspect;
+    private AvatarTexture _currentAvatar;
     private IDXGISwapChain1? _swapChain;
     private ID3D11Texture2D? _backBuffer;
     private ID3D11RenderTargetView? _renderTarget;
@@ -135,7 +135,7 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
         _vertexShader = _device.CreateVertexShader(vertexBytecode.Span);
         _pixelShader = _device.CreatePixelShader(pixelBytecode.Span);
         _constantBuffer = _device.CreateConstantBuffer<ShaderConstants>();
-        (_avatarTexture, _avatarView, _imageAspect) = CreateAvatarTexture(image);
+        _currentAvatar = GetOrCreateAvatarTexture(image);
         _sampler = _device.CreateSamplerState(new SamplerDescription(
             Filter.MinMagMipLinear,
             TextureAddressMode.Clamp,
@@ -162,6 +162,12 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
     public string? LastError { get; private set; }
 
     public long FrameCount { get; private set; }
+
+    public void UpdateAvatarImage(BitmapSource image)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        _currentAvatar = GetOrCreateAvatarTexture(image);
+    }
 
     public void Resize(int width, int height)
     {
@@ -211,7 +217,7 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
                     state.Scale,
                     state.ReactionOffsetY),
                 Image = new Vector4(
-                    _imageAspect,
+                    _currentAvatar.Aspect,
                     (float)_width / _height,
                     state.ReactionBrightness,
                     0),
@@ -228,7 +234,7 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
             _context.PSSetShader(_pixelShader);
             _context.VSSetConstantBuffer(0, _constantBuffer);
             _context.PSSetConstantBuffer(0, _constantBuffer);
-            _context.PSSetShaderResource(0, _avatarView);
+            _context.PSSetShaderResource(0, _currentAvatar.View);
             _context.PSSetSampler(0, _sampler);
             _context.Draw(3, 0);
             _swapChain.Present(0, PresentFlags.None);
@@ -286,8 +292,10 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
         _backBuffer?.Dispose();
         _swapChain?.Dispose();
         _sampler.Dispose();
-        _avatarView.Dispose();
-        _avatarTexture.Dispose();
+        foreach (var avatar in _avatarTextures.Values)
+        {
+            avatar.Dispose();
+        }
         _constantBuffer.Dispose();
         _pixelShader.Dispose();
         _vertexShader.Dispose();
@@ -296,7 +304,19 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
         _factory.Dispose();
     }
 
-    private (ID3D11Texture2D Texture, ID3D11ShaderResourceView View, float Aspect) CreateAvatarTexture(
+    private AvatarTexture GetOrCreateAvatarTexture(BitmapSource source)
+    {
+        if (_avatarTextures.TryGetValue(source, out var existing))
+        {
+            return existing;
+        }
+
+        var created = CreateAvatarTexture(source);
+        _avatarTextures.Add(source, created);
+        return created;
+    }
+
+    private AvatarTexture CreateAvatarTexture(
         BitmapSource source)
     {
         var converted = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
@@ -333,7 +353,7 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
             _context.Unmap(texture, 0);
         }
 
-        return (
+        return new AvatarTexture(
             texture,
             _device.CreateShaderResourceView(texture),
             (float)converted.PixelWidth / converted.PixelHeight);
@@ -362,5 +382,17 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
         public Vector4 Placement;
         public Vector4 Image;
         public Vector4 Background;
+    }
+
+    private sealed record AvatarTexture(
+        ID3D11Texture2D Texture,
+        ID3D11ShaderResourceView View,
+        float Aspect) : IDisposable
+    {
+        public void Dispose()
+        {
+            View.Dispose();
+            Texture.Dispose();
+        }
     }
 }
