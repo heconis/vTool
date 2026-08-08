@@ -170,12 +170,26 @@ public static partial class CharacterProfileValidator
             }
         }
 
-        var hotkeys = profile.Expressions
+        var assignedHotkeys = profile.Expressions
             .Where(expression => expression.Hotkey is not null)
-            .Select(expression => FormatHotkey(expression.Hotkey!));
-        if (hotkeys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != hotkeys.Count())
+            .Select(expression => expression.Hotkey!)
+            .Concat(profile.OpenSettingsHotkey is null ? [] : [profile.OpenSettingsHotkey]);
+        var hotkeys = new List<string>();
+        foreach (var hotkey in assignedHotkeys)
         {
-            errors.Add("Expression hotkeys must be unique.");
+            try
+            {
+                hotkeys.Add(HotkeyEditor.FormatIdentity(hotkey));
+            }
+            catch (ArgumentException)
+            {
+                errors.Add("Hotkeys must use a supported key and valid modifiers.");
+            }
+        }
+
+        if (hotkeys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != hotkeys.Count)
+        {
+            errors.Add("Hotkeys must be unique.");
         }
     }
 
@@ -211,11 +225,6 @@ public static partial class CharacterProfileValidator
         }
     }
 
-    private static string FormatHotkey(Hotkey hotkey)
-    {
-        var modifiers = hotkey.Modifiers.Order().Select(value => value.ToString());
-        return string.Create(CultureInfo.InvariantCulture, $"{string.Join('+', modifiers)}+{hotkey.Key}");
-    }
 }
 
 public static class FirstRunDraftValidator

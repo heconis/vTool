@@ -7,34 +7,40 @@ internal sealed class GlobalHotkeyController : IDisposable
 {
     public const int HotkeyMessage = 0x0312;
     private const uint AltModifier = 0x0001;
+    private const uint ControlModifier = 0x0002;
+    private const uint ShiftModifier = 0x0004;
+    private const uint WindowsModifier = 0x0008;
+    private const uint NoRepeatModifier = 0x4000;
     private const int FirstIdentifier = 0x5100;
     private readonly IntPtr _windowHandle;
-    private readonly Dictionary<int, ExpressionId> _expressions = [];
+    private readonly Dictionary<int, HotkeyTarget> _targets = [];
 
     public GlobalHotkeyController(IntPtr windowHandle)
     {
         _windowHandle = windowHandle;
     }
 
-    public IReadOnlyList<string> Rebuild(IEnumerable<(ExpressionId ExpressionId, string Key)> hotkeys)
+    public IReadOnlyList<HotkeyRegistrationFailure> Rebuild(IEnumerable<HotkeyRegistration> hotkeys)
     {
         UnregisterAll();
-        var failures = new List<string>();
+        var failures = new List<HotkeyRegistrationFailure>();
         var identifier = FirstIdentifier;
-        foreach (var (expressionId, key) in hotkeys)
+        foreach (var registration in hotkeys)
         {
-            if (!TryGetVirtualKey(key, out var virtualKey))
+            if (!HotkeyKey.TryGetVirtualKey(registration.Hotkey.Key, out var virtualKey))
             {
+                failures.Add(new HotkeyRegistrationFailure(registration.Target, registration.Hotkey));
                 continue;
             }
 
-            if (RegisterHotKey(_windowHandle, identifier, AltModifier, virtualKey))
+            var modifiers = NoRepeatModifier | GetModifiers(registration.Hotkey.Modifiers);
+            if (RegisterHotKey(_windowHandle, identifier, modifiers, virtualKey))
             {
-                _expressions.Add(identifier, expressionId);
+                _targets.Add(identifier, registration.Target);
             }
             else
             {
-                failures.Add(key);
+                failures.Add(new HotkeyRegistrationFailure(registration.Target, registration.Hotkey));
             }
 
             identifier++;
@@ -43,32 +49,31 @@ internal sealed class GlobalHotkeyController : IDisposable
         return failures;
     }
 
-    public bool TryResolve(IntPtr wParam, out ExpressionId expressionId) =>
-        _expressions.TryGetValue(wParam.ToInt32(), out expressionId);
+    public bool TryResolve(IntPtr wParam, out HotkeyTarget target) =>
+        _targets.TryGetValue(wParam.ToInt32(), out target);
 
     public void Dispose() => UnregisterAll();
 
     private void UnregisterAll()
     {
-        foreach (var identifier in _expressions.Keys)
+        foreach (var identifier in _targets.Keys)
         {
             UnregisterHotKey(_windowHandle, identifier);
         }
 
-        _expressions.Clear();
+        _targets.Clear();
     }
 
-    private static bool TryGetVirtualKey(string key, out uint virtualKey)
-    {
-        virtualKey = 0;
-        if (key.Length != 2 || char.ToLowerInvariant(key[0]) != 'd' || !char.IsDigit(key[1]))
+    private static uint GetModifiers(IEnumerable<HotkeyModifier> modifiers) => modifiers.Aggregate(
+        0u,
+        static (result, modifier) => result | (modifier switch
         {
-            return false;
-        }
-
-        virtualKey = key[1];
-        return true;
-    }
+            HotkeyModifier.Alt => AltModifier,
+            HotkeyModifier.Control => ControlModifier,
+            HotkeyModifier.Shift => ShiftModifier,
+            HotkeyModifier.Windows => WindowsModifier,
+            _ => 0,
+        }));
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -78,3 +83,14 @@ internal sealed class GlobalHotkeyController : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool UnregisterHotKey(IntPtr windowHandle, int identifier);
 }
+
+internal readonly record struct HotkeyTarget(ExpressionId? ExpressionId, bool OpensSettings)
+{
+    public static HotkeyTarget ForExpression(ExpressionId expressionId) => new(expressionId, false);
+
+    public static HotkeyTarget ForSettings() => new(null, true);
+}
+
+internal sealed record HotkeyRegistration(HotkeyTarget Target, Hotkey Hotkey);
+
+internal sealed record HotkeyRegistrationFailure(HotkeyTarget Target, Hotkey Hotkey);

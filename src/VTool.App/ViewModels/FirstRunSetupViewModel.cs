@@ -376,7 +376,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
 
             try
             {
-                _audioInputMonitor.Start(microphone.EndpointId);
+                _audioInputMonitor.StartMicrophone(microphone.EndpointId);
                 _draft = await _setupService.SelectMicrophoneAsync(_draft, microphone).ConfigureAwait(true);
                 ErrorMessage = null;
             }

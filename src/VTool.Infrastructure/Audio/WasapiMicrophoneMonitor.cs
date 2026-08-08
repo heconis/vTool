@@ -16,61 +16,17 @@ public sealed class WasapiMicrophoneMonitor : IAudioInputMonitor
 
     public event EventHandler<double>? LevelChanged;
 
-    public IReadOnlyList<AudioInputDevice> GetActiveCaptureDevices()
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        string? defaultId = null;
-        try
-        {
-            using var defaultDevice = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
-            defaultId = defaultDevice.ID;
-        }
-        catch (COMException)
-        {
-        }
+    public IReadOnlyList<AudioInputDevice> GetActiveCaptureDevices() =>
+        GetActiveDevices(DataFlow.Capture);
 
-        var devices = _enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
-        var result = new List<AudioInputDevice>(devices.Count);
-        foreach (var device in devices)
-        {
-            using (device)
-            {
-                result.Add(new AudioInputDevice(
-                    device.ID,
-                    device.FriendlyName,
-                    string.Equals(device.ID, defaultId, StringComparison.Ordinal)));
-            }
-        }
+    public IReadOnlyList<AudioInputDevice> GetActiveRenderDevices() =>
+        GetActiveDevices(DataFlow.Render);
 
-        return result
-            .OrderByDescending(device => device.IsSystemDefault)
-            .ThenBy(device => device.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
-    }
+    public void StartMicrophone(string endpointId) =>
+        SwitchCapture(endpointId, static device => new WasapiCapture(device));
 
-    public void Start(string endpointId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(endpointId);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        lock (_sync)
-        {
-            StopCore();
-            _captureDevice = _enumerator.GetDevice(endpointId);
-            _capture = new WasapiCapture(_captureDevice);
-            _capture.DataAvailable += OnDataAvailable;
-            _capture.RecordingStopped += OnRecordingStopped;
-            try
-            {
-                _capture.StartRecording();
-            }
-            catch
-            {
-                StopCore();
-                throw;
-            }
-        }
-    }
+    public void StartLoopback(string endpointId) =>
+        SwitchCapture(endpointId, static device => new WasapiLoopbackCapture(device));
 
     public void Stop()
     {
@@ -105,10 +61,77 @@ public sealed class WasapiMicrophoneMonitor : IAudioInputMonitor
         }
     }
 
+    private IReadOnlyList<AudioInputDevice> GetActiveDevices(DataFlow dataFlow)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        string? defaultId = null;
+        try
+        {
+            using var defaultDevice = _enumerator.GetDefaultAudioEndpoint(dataFlow, Role.Multimedia);
+            defaultId = defaultDevice.ID;
+        }
+        catch (COMException)
+        {
+        }
+
+        var devices = _enumerator.EnumerateAudioEndPoints(dataFlow, DeviceState.Active);
+        var result = new List<AudioInputDevice>(devices.Count);
+        foreach (var device in devices)
+        {
+            using (device)
+            {
+                result.Add(new AudioInputDevice(
+                    device.ID,
+                    device.FriendlyName,
+                    string.Equals(device.ID, defaultId, StringComparison.Ordinal)));
+            }
+        }
+
+        return result
+            .OrderByDescending(device => device.IsSystemDefault)
+            .ThenBy(device => device.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+    }
+
+    private void SwitchCapture(string endpointId, Func<MMDevice, WasapiCapture> captureFactory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpointId);
+        ArgumentNullException.ThrowIfNull(captureFactory);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        lock (_sync)
+        {
+            var candidateDevice = _enumerator.GetDevice(endpointId);
+            WasapiCapture? candidate = null;
+            try
+            {
+                candidate = captureFactory(candidateDevice);
+                candidate.DataAvailable += OnDataAvailable;
+                candidate.RecordingStopped += OnRecordingStopped;
+                candidate.StartRecording();
+            }
+            catch
+            {
+                if (candidate is not null)
+                {
+                    candidate.DataAvailable -= OnDataAvailable;
+                    candidate.RecordingStopped -= OnRecordingStopped;
+                    candidate.Dispose();
+                }
+
+                candidateDevice.Dispose();
+                throw;
+            }
+
+            StopCore();
+            _captureDevice = candidateDevice;
+            _capture = candidate;
+        }
+    }
+
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
-        var capture = _capture;
-        if (capture is null || e.BytesRecorded <= 0)
+        if (sender is not WasapiCapture capture || e.BytesRecorded <= 0)
         {
             return;
         }

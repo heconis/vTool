@@ -22,6 +22,8 @@ public sealed record CharacterProfile
 
     public required IReadOnlyList<Expression> Expressions { get; init; }
 
+    public Hotkey? OpenSettingsHotkey { get; init; }
+
     public AudioSettings Audio { get; init; } = new();
 
     public MotionSettings Motion { get; init; } = new();

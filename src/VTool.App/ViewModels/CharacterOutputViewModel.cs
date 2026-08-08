@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using VTool.App.Rendering;
 using VTool.App.Services;
@@ -29,6 +30,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private readonly bool _reducedMotion;
     private readonly Stopwatch _animationClock = Stopwatch.StartNew();
     private readonly Dictionary<AssetId, BitmapSource> _availableImages = [];
+    private readonly HashSet<string> _hotkeyRegistrationFailures = new(StringComparer.Ordinal);
     private CharacterProfile _profile;
     private CharacterProfile _lastSavedProfile;
     private ApplicationSettings _applicationSettings;
@@ -47,8 +49,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private BitmapSource _characterImage;
     private string _imageFileName;
     private AudioInputDevice? _selectedMicrophone;
+    private AudioInputDevice? _selectedPlaybackDevice;
+    private int _audioModeIndex;
+    private bool _isSwitchingAudio;
     private string _voiceStatus = "待機中";
     private bool _suppressMicrophoneSelection;
+    private bool _suppressAudioSelection;
     private bool _suppressExpressionSelection;
     private CharacterExpression? _selectedExpression;
     private MouthPose _mouthPose;
@@ -82,7 +88,9 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _characterImage = BitmapLoader.Load(normalImagePath);
         LoadAvailableImages();
         _imageFileName = FindNormalAsset(profile)?.OriginalFileName ?? Path.GetFileName(normalImagePath);
+        _audioModeIndex = profile.Audio.Mode == AudioMode.Loopback ? 1 : 0;
         RefreshExpressions();
+        RefreshHotkeyBindings();
         UpdateResolvedImage();
         _audioInputMonitor.LevelChanged += OnAudioLevelChanged;
     }
@@ -101,7 +109,11 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<AudioInputDevice> Microphones { get; } = [];
 
+    public ObservableCollection<AudioInputDevice> PlaybackDevices { get; } = [];
+
     public ObservableCollection<CharacterExpression> Expressions { get; } = [];
+
+    public ObservableCollection<HotkeyBindingItem> HotkeyBindings { get; } = [];
 
     public CharacterExpression? SelectedExpression
     {
@@ -126,11 +138,15 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public bool CanDeleteExpression => Expressions.Count > 1;
 
-    public IEnumerable<(ExpressionId ExpressionId, string Key)> DefaultExpressionHotkeys =>
+    internal IEnumerable<HotkeyRegistration> HotkeyRegistrations =>
         _profile.Expressions
-            .Where(item => item.Hotkey is { Modifiers.Count: 1 } hotkey
-                && hotkey.Modifiers[0] == HotkeyModifier.Alt)
-            .Select(item => (item.ExpressionId, item.Hotkey!.Key));
+            .Where(item => item.Hotkey is not null)
+            .Select(item => new HotkeyRegistration(
+                HotkeyTarget.ForExpression(item.ExpressionId),
+                item.Hotkey!))
+            .Concat(_profile.OpenSettingsHotkey is null
+                ? []
+                : [new HotkeyRegistration(HotkeyTarget.ForSettings(), _profile.OpenSettingsHotkey)]);
 
     public string CurrentExpressionName => _selectedExpression?.Name ?? "通常";
 
@@ -171,6 +187,54 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
             _ = ChangeMicrophoneAsync(value);
         }
+    }
+
+    public AudioInputDevice? SelectedPlaybackDevice
+    {
+        get => _selectedPlaybackDevice;
+        set
+        {
+            if (!SetProperty(ref _selectedPlaybackDevice, value) || _suppressAudioSelection)
+            {
+                return;
+            }
+
+            _ = ChangePlaybackDeviceAsync(value);
+        }
+    }
+
+    public int AudioModeIndex
+    {
+        get => _audioModeIndex;
+        set
+        {
+            if (!SetProperty(ref _audioModeIndex, value) || _suppressAudioSelection)
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsMicrophoneMode));
+            OnPropertyChanged(nameof(IsLoopbackMode));
+            OnPropertyChanged(nameof(AudioInputHeading));
+            OnPropertyChanged(nameof(AudioInputDescription));
+            _ = ChangeAudioModeAsync(value == 1 ? AudioMode.Loopback : AudioMode.Microphone);
+        }
+    }
+
+    public bool IsMicrophoneMode => AudioModeIndex == 0;
+
+    public bool IsLoopbackMode => AudioModeIndex == 1;
+
+    public string AudioInputHeading => IsMicrophoneMode ? "マイク" : "PC全体の音";
+
+    public string AudioInputDescription => IsMicrophoneMode
+        ? "マイクの声に反応します（推奨）"
+        : "PCで再生される音に反応します";
+
+    public bool IsSwitchingAudio
+    {
+        get => _isSwitchingAudio;
+        private set => SetProperty(ref _isSwitchingAudio, value);
     }
 
     public double AudioLevel
@@ -380,52 +444,57 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public void StartAudio()
     {
-        var microphone = _profile.Audio.Microphone;
-        if (microphone.Selection == AudioEndpointSelection.NotConfigured)
-        {
-            return;
-        }
-
         try
         {
-            var devices = _audioInputMonitor.GetActiveCaptureDevices();
-            var selected = microphone.Selection == AudioEndpointSelection.SystemDefault
-                ? devices.FirstOrDefault(device => device.IsSystemDefault) ?? devices.FirstOrDefault()
-                : devices.FirstOrDefault(device =>
-                    string.Equals(device.EndpointId, microphone.EndpointId, StringComparison.Ordinal));
-            if (selected is not null)
-            {
-                _audioInputMonitor.Start(selected.EndpointId);
-            }
+            StartConfiguredAudio(_profile);
         }
         catch (Exception exception)
         {
-            _logger.Error("output.microphoneStartFailed", "Output started without microphone reaction.", exception);
+            _logger.Error("output.audioStartFailed", "Output started without audio reaction.", exception);
         }
     }
 
-    public void RefreshMicrophones()
+    public void RefreshMicrophones() => RefreshAudioInputs();
+
+    public void RefreshAudioInputs()
     {
         try
         {
-            var devices = _audioInputMonitor.GetActiveCaptureDevices();
-            var selected = ResolveSelectedMicrophone(devices, _profile.Audio.Microphone);
+            var microphones = _audioInputMonitor.GetActiveCaptureDevices();
+            var playbackDevices = _audioInputMonitor.GetActiveRenderDevices();
+            var selectedMicrophone = ResolveSelectedEndpoint(microphones, _profile.Audio.Microphone);
+            var selectedPlayback = ResolveSelectedEndpoint(playbackDevices, _profile.Audio.Loopback);
             _suppressMicrophoneSelection = true;
+            _suppressAudioSelection = true;
             Microphones.Clear();
-            foreach (var device in devices)
+            foreach (var device in microphones)
             {
                 Microphones.Add(device);
             }
 
-            SelectedMicrophone = selected;
+            PlaybackDevices.Clear();
+            foreach (var device in playbackDevices)
+            {
+                PlaybackDevices.Add(device);
+            }
+
+            SelectedMicrophone = selectedMicrophone;
+            SelectedPlaybackDevice = selectedPlayback;
+            AudioModeIndex = _profile.Audio.Mode == AudioMode.Loopback ? 1 : 0;
             _suppressMicrophoneSelection = false;
-            OperationError = devices.Count == 0 ? "利用できるマイクが見つかりません。" : null;
+            _suppressAudioSelection = false;
+            OperationError = IsMicrophoneMode && microphones.Count == 0
+                ? "利用できるマイクが見つかりません。"
+                : IsLoopbackMode && playbackDevices.Count == 0
+                    ? "利用できる再生デバイスが見つかりません。"
+                    : null;
         }
         catch (Exception exception)
         {
             _suppressMicrophoneSelection = false;
-            OperationError = "マイクを確認できませんでした。Windowsの設定を確認してください。";
-            _logger.Error("settings.microphoneEnumerationFailed", "Could not enumerate microphones.", exception);
+            _suppressAudioSelection = false;
+            OperationError = "音声デバイスを確認できませんでした。Windowsの設定を確認してください。";
+            _logger.Error("settings.audioEnumerationFailed", "Could not enumerate audio devices.", exception);
         }
     }
 
@@ -592,13 +661,72 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     internal void LogRendererFailure(Exception exception) =>
         _logger.Error("output.rendererFailed", "Direct3D output is unavailable; using WPF fallback.", exception);
 
-    internal void LogHotkeyRegistrationFailures(IReadOnlyList<string> keys)
+    internal void SetHotkeyRegistrationFailures(IReadOnlyList<HotkeyRegistrationFailure> failures)
     {
-        if (keys.Count > 0)
+        _hotkeyRegistrationFailures.Clear();
+        foreach (var failure in failures)
         {
-            _logger.Warning("hotkey.registrationFailed", $"Could not register Alt hotkeys: {string.Join(", ", keys)}");
+            _hotkeyRegistrationFailures.Add(GetHotkeyTargetId(failure.Target));
+        }
+
+        RefreshHotkeyBindings();
+        if (failures.Count > 0)
+        {
+            _logger.Warning(
+                "hotkey.registrationFailed",
+                $"Could not register {failures.Count} requested hotkey(s).");
         }
     }
+
+    public void SetHotkeyListening(string targetId, bool listening, string? error = null)
+    {
+        foreach (var item in HotkeyBindings)
+        {
+            var isTarget = string.Equals(item.TargetId, targetId, StringComparison.Ordinal);
+            item.IsListening = listening && isTarget;
+            if (isTarget)
+            {
+                item.ErrorText = listening ? error : null;
+            }
+        }
+    }
+
+    public async Task<bool> AssignHotkeyAsync(
+        string targetId,
+        Hotkey hotkey,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var updated = targetId == HotkeyBindingItem.SettingsTargetId
+                ? HotkeyEditor.AssignOpenSettings(_profile, hotkey)
+                : HotkeyEditor.AssignExpression(_profile, ParseExpressionTarget(targetId), hotkey);
+            return await ApplyProfileUpdateAsync(updated, cancellationToken).ConfigureAwait(true);
+        }
+        catch (HotkeyConflictException exception)
+        {
+            SetHotkeyListening(targetId, true, $"「{exception.OwnerName}」で使用されています");
+            return false;
+        }
+        catch (ArgumentException)
+        {
+            SetHotkeyListening(targetId, true, "文字や数字にはCtrl、Alt、Shift、Windowsのいずれかを組み合わせてください");
+            return false;
+        }
+    }
+
+    public Task<bool> ClearHotkeyAsync(
+        string targetId,
+        CancellationToken cancellationToken = default)
+    {
+        var updated = targetId == HotkeyBindingItem.SettingsTargetId
+            ? HotkeyEditor.AssignOpenSettings(_profile, null)
+            : HotkeyEditor.AssignExpression(_profile, ParseExpressionTarget(targetId), null);
+        return ApplyProfileUpdateAsync(updated, cancellationToken);
+    }
+
+    public Task<bool> ClearAllHotkeysAsync(CancellationToken cancellationToken = default) =>
+        ApplyProfileUpdateAsync(HotkeyEditor.ClearAll(_profile), cancellationToken);
 
     public void SelectExpressionFromHotkey(ExpressionId expressionId)
     {
@@ -814,7 +942,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             var motion = (_profileSaveFailed ? _lastSavedProfile : _profile).Motion;
             _reactionBrightness = motion.BrightnessEnabled ? reaction.Brightness : 1;
             _reactionOffsetY = motion.JumpEnabled ? reaction.OffsetY : 0;
-            VoiceStatus = reaction.VoiceDetected ? "声を検出しました" : "待機中";
+            if (!IsSwitchingAudio)
+            {
+                VoiceStatus = _profile.Audio.Mode == AudioMode.Loopback
+                    ? reaction.VoiceDetected ? "音を検出しました" : "PCで音を再生して確認してください"
+                    : reaction.VoiceDetected ? "声を検出しました" : "待機中";
+            }
             var pose = VoicePoseClassifier.Classify(AudioLevel, _profile.Audio.Thresholds, _mouthPose);
             if (_mouthPose != pose)
             {
@@ -835,27 +968,152 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private async Task ChangeMicrophoneAsync(AudioInputDevice? microphone)
     {
+        var updated = AudioSettingsEditor.SelectMicrophone(_profile, microphone);
+        if (_profile.Audio.Mode == AudioMode.Microphone)
+        {
+            await SwitchAndSaveAudioAsync(
+                updated,
+                "このマイクを使用できません。別のマイクを選んでください。").ConfigureAwait(true);
+            return;
+        }
+
+        await SaveInactiveAudioSelectionAsync(updated).ConfigureAwait(true);
+    }
+
+    private async Task ChangePlaybackDeviceAsync(AudioInputDevice? playbackDevice)
+    {
+        var updated = AudioSettingsEditor.SelectLoopback(_profile, playbackDevice);
+        if (_profile.Audio.Mode == AudioMode.Loopback)
+        {
+            await SwitchAndSaveAudioAsync(
+                updated,
+                "この再生デバイスの音を取得できません。別の入力元を選んでください。").ConfigureAwait(true);
+            return;
+        }
+
+        await SaveInactiveAudioSelectionAsync(updated).ConfigureAwait(true);
+    }
+
+    private async Task ChangeAudioModeAsync(AudioMode mode)
+    {
+        var updated = AudioSettingsEditor.SelectMode(_profile, mode);
+        await SwitchAndSaveAudioAsync(
+            updated,
+            mode == AudioMode.Microphone
+                ? "マイク入力へ切り替えられませんでした。入力元を確認してください。"
+                : "PC全体の音へ切り替えられませんでした。入力元を確認してください。").ConfigureAwait(true);
+    }
+
+    private async Task SaveInactiveAudioSelectionAsync(CharacterProfile updated)
+    {
+        var previous = _profile;
+        _profile = updated;
+        MarkProfileChanged();
+        if (!await SaveProfileCoreAsync(CancellationToken.None).ConfigureAwait(true))
+        {
+            RestoreProfileAfterFailedSave(previous);
+            RefreshAudioSelectionState();
+        }
+    }
+
+    private async Task SwitchAndSaveAudioAsync(CharacterProfile updated, string failureMessage)
+    {
+        var previous = _profile;
         OperationError = null;
+        IsSwitchingAudio = true;
+        VoiceStatus = "入力を切り替えています…";
         try
         {
-            _audioInputMonitor.Stop();
-            _profile = QuickSettingsEditor.SelectMicrophone(_profile, microphone);
+            StartConfiguredAudio(updated);
+            _profile = updated;
             MarkProfileChanged();
             if (!await SaveProfileCoreAsync(CancellationToken.None).ConfigureAwait(true))
             {
+                RestoreProfileAfterFailedSave(previous);
+                TryRestoreAudio(previous);
+                OperationError = "設定を保存できなかったため、直前の音声入力へ戻しました。";
                 return;
             }
 
-            if (microphone is not null)
-            {
-                _audioInputMonitor.Start(microphone.EndpointId);
-            }
+            VoiceStatus = updated.Audio.Mode == AudioMode.Loopback
+                ? "PCで音を再生して確認してください"
+                : "待機中";
         }
         catch (Exception exception)
         {
-            OperationError = "このマイクを使用できません。別のマイクを選んでください。";
-            _logger.Error("settings.microphoneChangeFailed", "Could not change microphone.", exception);
+            _profile = previous;
+            OperationError = failureMessage;
+            _logger.Error("settings.audioChangeFailed", "Could not change audio input.", exception);
         }
+        finally
+        {
+            IsSwitchingAudio = false;
+            RefreshAudioSelectionState();
+        }
+    }
+
+    private void StartConfiguredAudio(CharacterProfile profile)
+    {
+        var mode = profile.Audio.Mode;
+        var settings = mode switch
+        {
+            AudioMode.Microphone => profile.Audio.Microphone,
+            AudioMode.Loopback => profile.Audio.Loopback,
+            _ => throw new InvalidOperationException("The selected audio mode is not available."),
+        };
+        if (settings.Selection == AudioEndpointSelection.NotConfigured)
+        {
+            throw new InvalidOperationException("No audio input is selected.");
+        }
+
+        var devices = mode == AudioMode.Microphone
+            ? _audioInputMonitor.GetActiveCaptureDevices()
+            : _audioInputMonitor.GetActiveRenderDevices();
+        var selected = ResolveSelectedEndpoint(devices, settings)
+            ?? throw new InvalidOperationException("The selected audio endpoint is unavailable.");
+        if (mode == AudioMode.Microphone)
+        {
+            _audioInputMonitor.StartMicrophone(selected.EndpointId);
+        }
+        else
+        {
+            _audioInputMonitor.StartLoopback(selected.EndpointId);
+        }
+    }
+
+    private void TryRestoreAudio(CharacterProfile profile)
+    {
+        try
+        {
+            StartConfiguredAudio(profile);
+        }
+        catch (Exception exception)
+        {
+            _logger.Error("settings.audioRestoreFailed", "Could not restore previous audio input.", exception);
+        }
+    }
+
+    private void RestoreProfileAfterFailedSave(CharacterProfile previous)
+    {
+        _profile = previous;
+        _profileRevision = _savedProfileRevision;
+        _profileSaveFailed = false;
+        NotifySaveStateChanged();
+    }
+
+    private void RefreshAudioSelectionState()
+    {
+        _suppressMicrophoneSelection = true;
+        _suppressAudioSelection = true;
+        SelectedMicrophone = ResolveSelectedEndpoint(Microphones, _profile.Audio.Microphone);
+        SelectedPlaybackDevice = ResolveSelectedEndpoint(PlaybackDevices, _profile.Audio.Loopback);
+        AudioModeIndex = _profile.Audio.Mode == AudioMode.Loopback ? 1 : 0;
+        _suppressMicrophoneSelection = false;
+        _suppressAudioSelection = false;
+        OnPropertyChanged(nameof(IsMicrophoneMode));
+        OnPropertyChanged(nameof(IsLoopbackMode));
+        OnPropertyChanged(nameof(AudioInputHeading));
+        OnPropertyChanged(nameof(AudioInputDescription));
     }
 
     private void NotifySaveStateChanged()
@@ -933,7 +1191,50 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             ?? Expressions.FirstOrDefault();
         _suppressExpressionSelection = false;
         NotifyExpressionDetailsChanged();
+        RefreshHotkeyBindings();
         ExpressionHotkeysChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RefreshHotkeyBindings()
+    {
+        var listeningTarget = HotkeyBindings.FirstOrDefault(item => item.IsListening)?.TargetId;
+        var listeningError = HotkeyBindings.FirstOrDefault(item => item.IsListening)?.ErrorText;
+        HotkeyBindings.Clear();
+        foreach (var expression in _profile.Expressions.OrderBy(item => item.SortOrder))
+        {
+            var targetId = GetExpressionTargetId(expression.ExpressionId);
+            HotkeyBindings.Add(new HotkeyBindingItem(
+                targetId,
+                expression.Name,
+                expression.Hotkey,
+                FormatHotkey,
+                _hotkeyRegistrationFailures.Contains(targetId))
+            {
+                IsListening = string.Equals(targetId, listeningTarget, StringComparison.Ordinal),
+                ErrorText = string.Equals(targetId, listeningTarget, StringComparison.Ordinal)
+                    ? listeningError
+                    : null,
+            });
+        }
+
+        HotkeyBindings.Add(new HotkeyBindingItem(
+            HotkeyBindingItem.SettingsTargetId,
+            "設定を開く",
+            _profile.OpenSettingsHotkey,
+            FormatHotkey,
+            _hotkeyRegistrationFailures.Contains(HotkeyBindingItem.SettingsTargetId))
+        {
+            IsListening = string.Equals(
+                HotkeyBindingItem.SettingsTargetId,
+                listeningTarget,
+                StringComparison.Ordinal),
+            ErrorText = string.Equals(
+                HotkeyBindingItem.SettingsTargetId,
+                listeningTarget,
+                StringComparison.Ordinal)
+                ? listeningError
+                : null,
+        });
     }
 
     private void NotifyExpressionDetailsChanged()
@@ -1002,11 +1303,46 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _ => modifier.ToString(),
     };
 
-    private static string FormatKey(string key) => key.Length == 2 && key[0] is 'd' or 'D'
-        ? key[1].ToString()
-        : key;
+    private static string FormatKey(string key)
+    {
+        if (key.Length == 2 && key[0] is 'd' or 'D')
+        {
+            return key[1].ToString();
+        }
 
-    private static AudioInputDevice? ResolveSelectedMicrophone(
+        if (HotkeyKey.TryGetVirtualKey(key, out var virtualKey))
+        {
+            return KeyInterop.KeyFromVirtualKey((int)virtualKey).ToString();
+        }
+
+        return key;
+    }
+
+    private static string FormatHotkey(Hotkey? hotkey) => hotkey is null
+        ? "未設定"
+        : string.Join(
+            " + ",
+            hotkey.Modifiers.Select(FormatModifier).Append(FormatKey(hotkey.Key)));
+
+    private static string GetExpressionTargetId(ExpressionId expressionId) =>
+        $"expression:{expressionId}";
+
+    private static string GetHotkeyTargetId(HotkeyTarget target) => target.OpensSettings
+        ? HotkeyBindingItem.SettingsTargetId
+        : GetExpressionTargetId(target.ExpressionId!.Value);
+
+    private static ExpressionId ParseExpressionTarget(string targetId)
+    {
+        const string prefix = "expression:";
+        if (!targetId.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("The hotkey target is invalid.", nameof(targetId));
+        }
+
+        return ExpressionId.Parse(targetId[prefix.Length..]);
+    }
+
+    private static AudioInputDevice? ResolveSelectedEndpoint(
         IReadOnlyList<AudioInputDevice> devices,
         AudioEndpointSettings settings) => settings.Selection switch
         {
@@ -1050,4 +1386,68 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             byte.Parse(value.AsSpan(5, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255f,
             byte.Parse(value.AsSpan(7, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255f);
     }
+}
+
+public sealed class HotkeyBindingItem : ObservableObject
+{
+    public const string SettingsTargetId = "settings";
+    private bool _isListening;
+    private string? _errorText;
+
+    public HotkeyBindingItem(
+        string targetId,
+        string name,
+        Hotkey? hotkey,
+        Func<Hotkey?, string> formatter,
+        bool registrationFailed)
+    {
+        TargetId = targetId;
+        Name = name;
+        Hotkey = hotkey;
+        DisplayText = formatter(hotkey);
+        RegistrationFailed = registrationFailed;
+    }
+
+    public string TargetId { get; }
+
+    public string Name { get; }
+
+    public Hotkey? Hotkey { get; }
+
+    public string DisplayText { get; }
+
+    public bool IsAssigned => Hotkey is not null;
+
+    public bool RegistrationFailed { get; }
+
+    public bool IsListening
+    {
+        get => _isListening;
+        set
+        {
+            if (SetProperty(ref _isListening, value))
+            {
+                OnPropertyChanged(nameof(ShownText));
+                OnPropertyChanged(nameof(ActionText));
+            }
+        }
+    }
+
+    public string ShownText => IsListening ? "キーを押してください" : DisplayText;
+
+    public string ActionText => IsListening ? "キャンセル" : IsAssigned ? "変更" : "設定";
+
+    public string? ErrorText
+    {
+        get => _errorText ?? (RegistrationFailed ? "ほかのアプリで使われている可能性があります" : null);
+        set
+        {
+            if (SetProperty(ref _errorText, value))
+            {
+                OnPropertyChanged(nameof(HasError));
+            }
+        }
+    }
+
+    public bool HasError => ErrorText is not null;
 }

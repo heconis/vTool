@@ -12,6 +12,7 @@ public partial class SettingsWindow : Window
 {
     private readonly CharacterOutputViewModel _viewModel;
     private readonly IImageFilePicker _imageFilePicker = new ImageFilePicker();
+    private string? _listeningHotkeyTarget;
 
     public SettingsWindow(CharacterOutputViewModel viewModel)
     {
@@ -19,18 +20,23 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         Loaded += OnLoaded;
+        PreviewKeyDown += OnHotkeyPreviewKeyDown;
+        Deactivated += OnWindowDeactivated;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
     protected override void OnClosed(EventArgs e)
     {
+        CancelHotkeyCapture();
+        PreviewKeyDown -= OnHotkeyPreviewKeyDown;
+        Deactivated -= OnWindowDeactivated;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         base.OnClosed(e);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        _viewModel.RefreshMicrophones();
+        _viewModel.RefreshAudioInputs();
         UpdateBackgroundColorSwatch();
         ShowSection(_viewModel.InitialSettingsSection);
     }
@@ -53,19 +59,24 @@ public partial class SettingsWindow : Window
         await _viewModel.SelectSettingsSectionAsync(SettingsSection.BackgroundDisplay).ConfigureAwait(true);
     }
 
+    private async void OnAdvancedNavigationClick(object sender, RoutedEventArgs e)
+    {
+        ShowSection(SettingsSection.Advanced);
+        await _viewModel.SelectSettingsSectionAsync(SettingsSection.Advanced).ConfigureAwait(true);
+    }
+
     private void ShowSection(SettingsSection section)
     {
-        if (section is SettingsSection.Advanced)
-        {
-            section = SettingsSection.Easy;
-        }
-
         EasyPanel.Visibility = section == SettingsSection.Easy ? Visibility.Visible : Visibility.Collapsed;
         ExpressionsPanel.Visibility = section == SettingsSection.Expressions ? Visibility.Visible : Visibility.Collapsed;
         BackgroundPanel.Visibility = section == SettingsSection.BackgroundDisplay ? Visibility.Visible : Visibility.Collapsed;
+        AdvancedPanel.Visibility = section == SettingsSection.Advanced ? Visibility.Visible : Visibility.Collapsed;
         EasyNavigation.FontWeight = section == SettingsSection.Easy ? FontWeights.SemiBold : FontWeights.Normal;
         ExpressionsNavigation.FontWeight = section == SettingsSection.Expressions ? FontWeights.SemiBold : FontWeights.Normal;
         BackgroundNavigation.FontWeight = section == SettingsSection.BackgroundDisplay
+            ? FontWeights.SemiBold
+            : FontWeights.Normal;
+        AdvancedNavigation.FontWeight = section == SettingsSection.Advanced
             ? FontWeights.SemiBold
             : FontWeights.Normal;
     }
@@ -178,6 +189,158 @@ public partial class SettingsWindow : Window
     }
 
     private void OnRefreshMicrophonesClick(object sender, RoutedEventArgs e) => _viewModel.RefreshMicrophones();
+
+    private void OnRefreshAudioInputsClick(object sender, RoutedEventArgs e) => _viewModel.RefreshAudioInputs();
+
+    private void OnHotkeyActionClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: HotkeyBindingItem item })
+        {
+            return;
+        }
+
+        if (item.IsListening)
+        {
+            CancelHotkeyCapture();
+            return;
+        }
+
+        CancelHotkeyCapture();
+        _listeningHotkeyTarget = item.TargetId;
+        _viewModel.SetHotkeyListening(item.TargetId, true);
+        (Owner as CharacterOutputWindow)?.SuspendHotkeysForCapture();
+        Activate();
+        Focus();
+    }
+
+    private async void OnClearHotkeyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: HotkeyBindingItem item })
+        {
+            return;
+        }
+
+        if (string.Equals(_listeningHotkeyTarget, item.TargetId, StringComparison.Ordinal))
+        {
+            CancelHotkeyCapture();
+        }
+
+        await _viewModel.ClearHotkeyAsync(item.TargetId).ConfigureAwait(true);
+    }
+
+    private async void OnClearAllHotkeysClick(object sender, RoutedEventArgs e)
+    {
+        var result = MessageBox.Show(
+            "表情切り替えと「設定を開く」のホットキーをすべて解除しますか？\n\n表情や画像は削除されません。設定画面はキャラクター画面のダブルクリックまたはタスクトレイから開けます。",
+            "vTool - ホットキーをすべて解除",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Question,
+            MessageBoxResult.Cancel);
+        if (result != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        CancelHotkeyCapture();
+        await _viewModel.ClearAllHotkeysAsync().ConfigureAwait(true);
+    }
+
+    private async void OnHotkeyPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var targetId = _listeningHotkeyTarget;
+        if (targetId is null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Escape)
+        {
+            CancelHotkeyCapture();
+            return;
+        }
+
+        if (key is Key.LeftCtrl or Key.RightCtrl
+            or Key.LeftAlt or Key.RightAlt
+            or Key.LeftShift or Key.RightShift
+            or Key.LWin or Key.RWin
+            or Key.None)
+        {
+            return;
+        }
+
+        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+        if (virtualKey is <= 0 or > 0xFE)
+        {
+            _viewModel.SetHotkeyListening(targetId, true, "このキーは登録できません");
+            return;
+        }
+
+        var modifiers = GetPressedModifiers();
+        var hotkey = new Hotkey(modifiers, HotkeyKey.FromVirtualKey((uint)virtualKey));
+        if (await _viewModel.AssignHotkeyAsync(targetId, hotkey).ConfigureAwait(true))
+        {
+            FinishHotkeyCapture();
+        }
+    }
+
+    private void OnWindowDeactivated(object? sender, EventArgs e)
+    {
+        if (_listeningHotkeyTarget is not null)
+        {
+            CancelHotkeyCapture();
+        }
+    }
+
+    private void CancelHotkeyCapture()
+    {
+        if (_listeningHotkeyTarget is null)
+        {
+            return;
+        }
+
+        FinishHotkeyCapture();
+    }
+
+    private void FinishHotkeyCapture()
+    {
+        var targetId = _listeningHotkeyTarget;
+        _listeningHotkeyTarget = null;
+        if (targetId is not null)
+        {
+            _viewModel.SetHotkeyListening(targetId, false);
+        }
+
+        (Owner as CharacterOutputWindow)?.ResumeHotkeysAfterCapture();
+    }
+
+    private static IReadOnlyList<HotkeyModifier> GetPressedModifiers()
+    {
+        var result = new List<HotkeyModifier>();
+        var modifiers = Keyboard.Modifiers;
+        if (modifiers.HasFlag(ModifierKeys.Control))
+        {
+            result.Add(HotkeyModifier.Control);
+        }
+
+        if (modifiers.HasFlag(ModifierKeys.Alt))
+        {
+            result.Add(HotkeyModifier.Alt);
+        }
+
+        if (modifiers.HasFlag(ModifierKeys.Shift))
+        {
+            result.Add(HotkeyModifier.Shift);
+        }
+
+        if (modifiers.HasFlag(ModifierKeys.Windows))
+        {
+            result.Add(HotkeyModifier.Windows);
+        }
+
+        return result;
+    }
 
     private void OnChooseColorClick(object sender, RoutedEventArgs e)
     {
