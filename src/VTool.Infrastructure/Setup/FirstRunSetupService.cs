@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using VTool.Core.Models;
 using VTool.Core.Ports;
 using VTool.Infrastructure.Assets;
+using VTool.Infrastructure.Migration;
 using VTool.Infrastructure.Persistence;
 
 namespace VTool.Infrastructure.Setup;
@@ -11,6 +12,11 @@ public sealed record FirstRunCompletion(
     ApplicationSettings ApplicationSettings,
     string NormalImagePath);
 
+public sealed record LegacyImportCompletion(
+    FirstRunDraft Draft,
+    ApplicationSettings ApplicationSettings,
+    LegacyMigrationResult Result);
+
 public sealed class FirstRunSetupService : IDisposable
 {
     private readonly AppDataPaths _paths;
@@ -18,6 +24,8 @@ public sealed class FirstRunSetupService : IDisposable
     private readonly ProfileRepository _profileRepository;
     private readonly FirstRunDraftRepository _draftRepository;
     private readonly ManagedImageImporter _imageImporter;
+    private readonly LegacySettingsReader _legacyReader;
+    private readonly LegacyMigrationService _legacyMigrationService;
     private readonly Func<DateTimeOffset> _clock;
 
     public FirstRunSetupService(
@@ -34,6 +42,8 @@ public sealed class FirstRunSetupService : IDisposable
         _imageImporter = imageImporter ?? throw new ArgumentNullException(nameof(imageImporter));
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _draftRepository = new FirstRunDraftRepository(paths, _clock);
+        _legacyReader = new LegacySettingsReader();
+        _legacyMigrationService = new LegacyMigrationService(paths, _legacyReader, imageImporter, _clock);
     }
 
     public async Task<FirstRunDraft> LoadDraftAsync(CancellationToken cancellationToken = default)
@@ -45,7 +55,7 @@ public sealed class FirstRunSetupService : IDisposable
             return draft;
         }
 
-        var imagePath = ResolveDraftImagePath(draft.NormalImage);
+        var imagePath = ResolveDraftImagePath(draft, draft.NormalImage);
         if (File.Exists(imagePath))
         {
             return draft;
@@ -53,8 +63,10 @@ public sealed class FirstRunSetupService : IDisposable
 
         var repaired = draft with
         {
+            ProfileId = ProfileId.New(),
             LastStep = SetupStep.Image,
             NormalImage = null,
+            ImportedLegacyProfile = false,
             UpdatedAtUtc = _clock().ToUniversalTime(),
         };
         await _draftRepository.SaveAsync(repaired, cancellationToken).ConfigureAwait(false);
@@ -73,7 +85,9 @@ public sealed class FirstRunSetupService : IDisposable
             cancellationToken).ConfigureAwait(false);
         var updated = current with
         {
+            ProfileId = current.ImportedLegacyProfile ? ProfileId.New() : current.ProfileId,
             NormalImage = imported,
+            ImportedLegacyProfile = false,
             UpdatedAtUtc = _clock().ToUniversalTime(),
         };
 
@@ -87,12 +101,81 @@ public sealed class FirstRunSetupService : IDisposable
             throw;
         }
 
-        if (current.NormalImage is not null && current.NormalImage.AssetId != imported.AssetId)
+        if (!current.ImportedLegacyProfile
+            && current.NormalImage is not null
+            && current.NormalImage.AssetId != imported.AssetId)
         {
             TryDelete(ResolveDraftImagePath(current.NormalImage));
         }
 
         return updated;
+    }
+
+    public Task<LegacyMigrationPreview?> DetectLegacySettingsAsync(
+        FirstRunDraft draft,
+        ApplicationSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        ArgumentNullException.ThrowIfNull(settings);
+        if (draft.NormalImage is not null
+            || settings.LegacyImport.Decision != LegacyImportDecision.NotAsked)
+        {
+            return Task.FromResult<LegacyMigrationPreview?>(null);
+        }
+
+        return _legacyReader.DetectAsync(_paths.LegacySettingsDatabasePath, cancellationToken);
+    }
+
+    public async Task<ApplicationSettings> DeclineLegacySettingsAsync(
+        ApplicationSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var updated = settings with
+        {
+            LegacyImport = settings.LegacyImport with
+            {
+                Decision = LegacyImportDecision.Declined,
+                LastResult = "declined",
+            },
+        };
+        await _applicationSettingsRepository.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
+        return updated;
+    }
+
+    public async Task<LegacyImportCompletion> ImportLegacySettingsAsync(
+        FirstRunDraft draft,
+        ApplicationSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        ArgumentNullException.ThrowIfNull(settings);
+        var imported = await _legacyMigrationService.ImportAsync(
+            _paths.LegacySettingsDatabasePath,
+            cancellationToken).ConfigureAwait(false);
+        var updatedDraft = draft with
+        {
+            ProfileId = imported.Profile.ProfileId,
+            LastStep = SetupStep.Microphone,
+            NormalImage = imported.NormalImage,
+            ImportedLegacyProfile = true,
+            Microphone = null,
+            UpdatedAtUtc = _clock().ToUniversalTime(),
+        };
+        await _draftRepository.SaveAsync(updatedDraft, cancellationToken).ConfigureAwait(false);
+
+        var updatedSettings = settings with
+        {
+            LegacyImport = settings.LegacyImport with
+            {
+                Decision = LegacyImportDecision.Accepted,
+                SourceFingerprint = imported.Result.SourceFingerprint,
+                LastResult = imported.Result.Status.ToString(),
+            },
+        };
+        await _applicationSettingsRepository.SaveAsync(updatedSettings, cancellationToken).ConfigureAwait(false);
+        return new LegacyImportCompletion(updatedDraft, updatedSettings, imported.Result);
     }
 
     public async Task<FirstRunDraft> MoveToImageStepAsync(
@@ -145,7 +228,7 @@ public sealed class FirstRunSetupService : IDisposable
         ArgumentNullException.ThrowIfNull(draft);
         return draft.NormalImage is null
             ? throw new InvalidOperationException("The draft does not contain an image.")
-            : ResolveDraftImagePath(draft.NormalImage);
+            : ResolveDraftImagePath(draft, draft.NormalImage);
     }
 
     public async Task<FirstRunCompletion> CompleteAsync(
@@ -158,29 +241,55 @@ public sealed class FirstRunSetupService : IDisposable
         ArgumentNullException.ThrowIfNull(currentSettings);
         var image = draft.NormalImage
             ?? throw new InvalidOperationException("An image is required to complete setup.");
-        var sourceImagePath = ResolveDraftImagePath(image);
+        var sourceImagePath = ResolveDraftImagePath(draft, image);
         if (!File.Exists(sourceImagePath))
         {
             throw new FileNotFoundException("The selected draft image is missing.", sourceImagePath);
         }
 
-        var profileImagePath = await CopyProfileAssetAsync(
-            draft.ProfileId,
-            image,
-            sourceImagePath,
-            cancellationToken).ConfigureAwait(false);
         var now = _clock().ToUniversalTime();
-        var profile = CharacterProfile.CreateDefault("メイン", now) with
+        CharacterProfile profile;
+        string profileImagePath;
+        if (draft.ImportedLegacyProfile)
         {
-            ProfileId = draft.ProfileId,
-            Assets = [image],
-            Audio = CreateAudioSettings(skipMicrophone ? null : draft.Microphone),
-        };
-        var expression = profile.Expressions[0] with
+            var loaded = await _profileRepository.LoadAsync(
+                draft.ProfileId,
+                () => throw new InvalidDataException("The imported profile is missing."),
+                cancellationToken).ConfigureAwait(false);
+            if (loaded.Source != RepositoryLoadSource.Primary)
+            {
+                throw new InvalidDataException("The imported profile could not be loaded.");
+            }
+
+            profile = loaded.Value with
+            {
+                UpdatedAtUtc = now,
+                Audio = loaded.Value.Audio with
+                {
+                    Microphone = CreateAudioSettings(skipMicrophone ? null : draft.Microphone).Microphone,
+                },
+            };
+            profileImagePath = sourceImagePath;
+        }
+        else
         {
-            Images = new ExpressionImages { Normal = image.AssetId },
-        };
-        profile = profile with { Expressions = [expression] };
+            profileImagePath = await CopyProfileAssetAsync(
+                draft.ProfileId,
+                image,
+                sourceImagePath,
+                cancellationToken).ConfigureAwait(false);
+            profile = CharacterProfile.CreateDefault("メイン", now) with
+            {
+                ProfileId = draft.ProfileId,
+                Assets = [image],
+                Audio = CreateAudioSettings(skipMicrophone ? null : draft.Microphone),
+            };
+            var expression = profile.Expressions[0] with
+            {
+                Images = new ExpressionImages { Normal = image.AssetId },
+            };
+            profile = profile with { Expressions = [expression] };
+        }
 
         await _profileRepository.SaveAsync(profile, cancellationToken).ConfigureAwait(false);
         var settings = currentSettings with
@@ -277,6 +386,13 @@ public sealed class FirstRunSetupService : IDisposable
             TryDelete(temporaryPath);
         }
     }
+
+    private string ResolveDraftImagePath(FirstRunDraft draft, ManagedAsset asset) =>
+        _paths.ResolveContainedRelativePath(
+            draft.ImportedLegacyProfile
+                ? _paths.GetProfileDirectory(draft.ProfileId)
+                : _paths.FirstRunDraftDirectory,
+            asset.RelativePath);
 
     private string ResolveDraftImagePath(ManagedAsset asset) =>
         _paths.ResolveContainedRelativePath(_paths.FirstRunDraftDirectory, asset.RelativePath);

@@ -21,7 +21,10 @@
                       HorizontalScrollBarVisibility="Disabled">
             <Grid Margin="42,48,38,36">
                 <StackPanel>
-                    <Grid Width="210" Height="40" HorizontalAlignment="Center">
+                    <Grid Width="210"
+                          Height="40"
+                          HorizontalAlignment="Center"
+                          Visibility="{Binding IsSetupStepsVisible, Converter={StaticResource BooleanToVisibility}}">
                         <Line X1="34" Y1="20" X2="176" Y2="20" Stroke="#1688CE" StrokeThickness="2" />
                         <Ellipse Width="34" Height="34" HorizontalAlignment="Left">
                             <Ellipse.Style>
@@ -82,6 +85,71 @@
                             </TextBlock.Style>
                         </TextBlock>
                     </Grid>
+
+                    <StackPanel Margin="0,34,0,0"
+                                Visibility="{Binding IsLegacyImportStep, Converter={StaticResource BooleanToVisibility}}">
+                        <TextBlock Text="以前のvToolの設定が見つかりました"
+                                   FontSize="28"
+                                   FontWeight="SemiBold"
+                                   Foreground="#20282B"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Margin="0,20,0,0"
+                                   FontSize="16"
+                                   LineHeight="26"
+                                   Foreground="#34474D"
+                                   Text="画像や表情、口パクなどの設定を引き継げます。&#x0a;マイクは次の画面で選び直します。"
+                                   TextWrapping="Wrap" />
+
+                        <Border Margin="0,28,0,0"
+                                Padding="22"
+                                Background="#F5FBFE"
+                                BorderBrush="#A9D2E8"
+                                BorderThickness="1"
+                                CornerRadius="10">
+                            <StackPanel>
+                                <TextBlock Text="見つかった内容"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="#25566A" />
+                                <TextBlock Margin="0,16,0,0"
+                                           Text="{Binding LegacyExpressionSummary}"
+                                           FontSize="16"
+                                           Foreground="#34474D" />
+                                <TextBlock Margin="0,9,0,0"
+                                           Text="{Binding LegacyImageSummary}"
+                                           FontSize="16"
+                                           Foreground="#34474D" />
+                                <TextBlock Margin="0,9,0,0"
+                                           Text="{Binding LegacySettingsSummary}"
+                                           FontSize="15"
+                                           Foreground="#566C74"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Margin="0,18,0,0"
+                                Padding="12"
+                                Background="#FFF5F3"
+                                BorderBrush="#E7A89C"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibility}}">
+                            <TextBlock Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
+                        </Border>
+
+                        <Button Margin="0,26,0,0"
+                                Content="設定を引き継ぐ"
+                                Command="{Binding ImportLegacyCommand}"
+                                Style="{StaticResource PrimaryButton}" />
+                        <Button Margin="0,12,0,0"
+                                Content="新しく始める"
+                                Command="{Binding StartNewCommand}"
+                                Style="{StaticResource SecondaryButton}" />
+                        <TextBlock Margin="0,18,0,0"
+                                   Text="以前の設定ファイルや画像は変更されません。"
+                                   Foreground="#61777F"
+                                   TextAlignment="Center" />
+                    </StackPanel>
 
                     <StackPanel Margin="0,34,0,0"
                                 Visibility="{Binding IsImageStep, Converter={StaticResource BooleanToVisibility}}">
@@ -190,6 +258,19 @@
                                    Foreground="#34474D"
                                    Text="話しかけると、プレビューが明るくなって&#x0a;小さくジャンプします。" />
 
+                        <Border Margin="0,20,0,0"
+                                Padding="14"
+                                Background="#EFFAF2"
+                                BorderBrush="#8BC79A"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Visibility="{Binding HasLegacyImportNotice, Converter={StaticResource BooleanToVisibility}}">
+                            <TextBlock Text="{Binding LegacyImportNotice}"
+                                       Foreground="#285F36"
+                                       TextWrapping="Wrap"
+                                       LineHeight="22" />
+                        </Border>
+
                         <ComboBox Margin="0,26,0,0"
                                   Height="50"
                                   Padding="12,0"
@@ -295,6 +376,9 @@
                         <Style TargetType="TextBlock">
                             <Setter Property="Text" Value="プレビュー" />
                             <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsLegacyImportStep}" Value="True">
+                                    <Setter Property="Text" Value="設定の引き継ぎ" />
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding IsMicrophoneStep}" Value="True">
                                     <Setter Property="Text" Value="ライブプレビュー" />
                                 </DataTrigger>
@@ -306,12 +390,38 @@
 
             <StackPanel HorizontalAlignment="Center"
                         VerticalAlignment="Center"
-                        Visibility="{Binding HasImage, Converter={StaticResource InverseBooleanToVisibility}}">
+                        Visibility="{Binding IsEmptyPreviewVisible, Converter={StaticResource BooleanToVisibility}}">
                 <Border Width="92" Height="76" BorderBrush="#A9CDE1" BorderThickness="5" CornerRadius="12" />
                 <TextBlock Margin="0,30,0,0"
                            Text="画像を選ぶと、ここにプレビューが表示されます"
                            FontSize="16"
                            Foreground="#72878F" />
+            </StackPanel>
+
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsLegacyImportStep, Converter={StaticResource BooleanToVisibility}}">
+                <Border Width="116"
+                        Height="116"
+                        Background="White"
+                        BorderBrush="#8FC8E7"
+                        BorderThickness="2"
+                        CornerRadius="58">
+                    <TextBlock Text="↻"
+                               FontSize="50"
+                               Foreground="#1688CE"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Margin="0,28,0,0"
+                           Text="以前の設定を安全に引き継げます"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Foreground="#2C5969" />
+                <TextBlock Margin="0,10,0,0"
+                           Text="元の設定や画像はそのまま残ります"
+                           FontSize="15"
+                           Foreground="#61777F" />
             </StackPanel>
 
             <Image Source="{Binding PreviewImage}"
