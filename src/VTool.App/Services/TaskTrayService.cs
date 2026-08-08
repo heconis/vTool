@@ -8,6 +8,7 @@ public sealed class TaskTrayService : IDisposable
 {
     private readonly System.Windows.Forms.NotifyIcon _notifyIcon;
     private readonly Icon _icon;
+    private Action? _notificationAction;
     private bool _disposed;
 
     public TaskTrayService(Action showSettings, Action exitApplication)
@@ -29,6 +30,23 @@ public sealed class TaskTrayService : IDisposable
             Visible = true,
         };
         _notifyIcon.DoubleClick += (_, _) => showSettings();
+        _notifyIcon.BalloonTipClicked += (_, _) => _notificationAction?.Invoke();
+    }
+
+    public void ShowUpdateAvailable(Action openUpdateSettings)
+    {
+        ArgumentNullException.ThrowIfNull(openUpdateSettings);
+        if (_disposed)
+        {
+            return;
+        }
+
+        _notificationAction = openUpdateSettings;
+        _notifyIcon.ShowBalloonTip(
+            8000,
+            "vToolのアップデートがあります",
+            "詳細は設定画面を確認してください。\nクリックして設定を開く",
+            System.Windows.Forms.ToolTipIcon.Info);
     }
 
     public void Dispose()

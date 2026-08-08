@@ -17,7 +17,7 @@ vToolは、キャラクター画像をマイクなどの音声へ反応させ、
 
 ## 現在の状態
 
-要件・画面・技術方針と技術検証を終え、製品コードの基盤、最短の初回セットアップ、OBS向けキャラクター出力、日常的に使う設定画面、表情とアニメーション、音声入力とホットキーの拡張を実装しました。
+要件・画面・技術方針と技術検証を終え、製品コードの基盤、初回セットアップ、OBS向けキャラクター出力、設定、表情とアニメーション、音声入力とホットキー、旧版設定の引き継ぎ、インストールと手動アップデートを実装しました。
 
 現在の製品アプリでは、画像を1枚選び、Windowsのマイクを確認するだけでプロフィールを作成できます。選択画像は管理領域へコピーされ、セットアップ途中の再開、完了後のキャラクター表示、再起動後の復元にも対応しています。
 
@@ -49,6 +49,9 @@ dotnet run --project src/VTool.App/VTool.App.csproj
 - [技術スタックと配布構成](docs/architecture/technology-stack.md)
 - [アプリケーション構成](docs/architecture/application-architecture.md)
 - [実装計画](docs/development/implementation-plan.md)
+- [リリース手順](docs/development/release-process.md)
+- [プライバシーポリシー](PRIVACY.md)
+- [Code signing policy](CODE_SIGNING_POLICY.md)
 - [旧版から読み取った仕様](docs/legacy-specification.md)
 
 画面モックアップは設計確認用であり、正式な製品画像や同梱素材ではありません。リポジトリをPublicへ変更する前に、外部素材とライセンスを再確認します。

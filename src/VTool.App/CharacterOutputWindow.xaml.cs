@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using System.Text.Json;
 using VTool.App.Rendering;
 using VTool.App.ViewModels;
+using VTool.Core.Models;
 
 namespace VTool.App;
 
@@ -214,7 +215,7 @@ public partial class CharacterOutputWindow : Window
         e.Handled = true;
     }
 
-    public void ShowSettings()
+    public void ShowSettings(SettingsSection? section = null)
     {
         if (_settingsWindow is null)
         {
@@ -233,6 +234,10 @@ public partial class CharacterOutputWindow : Window
         }
 
         _settingsWindow.Activate();
+        if (section is not null)
+        {
+            _settingsWindow.ShowSection(section.Value);
+        }
     }
 
     private void OnWindowPlacementChanged(object? sender, EventArgs e)

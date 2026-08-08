@@ -67,6 +67,7 @@ public enum SettingsSection
     Expressions,
     BackgroundDisplay,
     Advanced,
+    About,
 }
 
 public enum AdvancedSettingsSection

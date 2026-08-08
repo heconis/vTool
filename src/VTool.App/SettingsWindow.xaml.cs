@@ -65,12 +65,21 @@ public partial class SettingsWindow : Window
         await _viewModel.SelectSettingsSectionAsync(SettingsSection.Advanced).ConfigureAwait(true);
     }
 
-    private void ShowSection(SettingsSection section)
+    private async void OnAboutNavigationClick(object sender, RoutedEventArgs e)
+    {
+        ShowSection(SettingsSection.About);
+        await _viewModel.SelectSettingsSectionAsync(SettingsSection.About).ConfigureAwait(true);
+    }
+
+    internal void ShowSection(SettingsSection section)
     {
         EasyPanel.Visibility = section == SettingsSection.Easy ? Visibility.Visible : Visibility.Collapsed;
         ExpressionsPanel.Visibility = section == SettingsSection.Expressions ? Visibility.Visible : Visibility.Collapsed;
         BackgroundPanel.Visibility = section == SettingsSection.BackgroundDisplay ? Visibility.Visible : Visibility.Collapsed;
         AdvancedPanel.Visibility = section == SettingsSection.Advanced ? Visibility.Visible : Visibility.Collapsed;
+        AboutPanel.Visibility = section == SettingsSection.About ? Visibility.Visible : Visibility.Collapsed;
+        LivePreviewPanel.Visibility = section == SettingsSection.About ? Visibility.Collapsed : Visibility.Visible;
+        AboutBrandPanel.Visibility = section == SettingsSection.About ? Visibility.Visible : Visibility.Collapsed;
         EasyNavigation.FontWeight = section == SettingsSection.Easy ? FontWeights.SemiBold : FontWeights.Normal;
         ExpressionsNavigation.FontWeight = section == SettingsSection.Expressions ? FontWeights.SemiBold : FontWeights.Normal;
         BackgroundNavigation.FontWeight = section == SettingsSection.BackgroundDisplay
@@ -79,7 +88,29 @@ public partial class SettingsWindow : Window
         AdvancedNavigation.FontWeight = section == SettingsSection.Advanced
             ? FontWeights.SemiBold
             : FontWeights.Normal;
+        AboutNavigation.FontWeight = section == SettingsSection.About
+            ? FontWeights.SemiBold
+            : FontWeights.Normal;
     }
+
+    private async void OnCheckForUpdatesClick(object sender, RoutedEventArgs e) =>
+        await _viewModel.CheckForUpdatesAsync().ConfigureAwait(true);
+
+    private async void OnInstallUpdateClick(object sender, RoutedEventArgs e)
+    {
+        var result = MessageBox.Show(
+            "アップデートするとvToolが再起動します。\n配信中ではないことを確認してください。",
+            "vTool - アップデート",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Information,
+            MessageBoxResult.Cancel);
+        if (result == MessageBoxResult.OK)
+        {
+            await _viewModel.DownloadAndApplyUpdateAsync().ConfigureAwait(true);
+        }
+    }
+
+    private void OnCancelUpdateClick(object sender, RoutedEventArgs e) => _viewModel.CancelUpdateDownload();
 
     private async void OnAddExpressionClick(object sender, RoutedEventArgs e)
     {

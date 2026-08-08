@@ -5,6 +5,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>vTool</AssemblyName>
     <RootNamespace>VTool.App</RootNamespace>
+    <StartupObject>VTool.App.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
@@ -19,6 +20,7 @@
     <Using Remove="System.Windows.Forms" />
     <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+    <PackageReference Include="Velopack" Version="1.2.0" />
     <ProjectReference Include="..\VTool.Core\VTool.Core.csproj" />
     <ProjectReference Include="..\VTool.Infrastructure\VTool.Infrastructure.csproj" />
   </ItemGroup>
