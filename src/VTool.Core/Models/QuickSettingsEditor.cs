@@ -22,20 +22,7 @@ public static class QuickSettingsEditor
     }
 
     public static CharacterProfile SelectMicrophone(CharacterProfile profile, AudioInputDevice? microphone)
-    {
-        ArgumentNullException.ThrowIfNull(profile);
-        var endpoint = microphone is null
-            ? new AudioEndpointSettings { Selection = AudioEndpointSelection.NotConfigured }
-            : new AudioEndpointSettings
-            {
-                Selection = microphone.IsSystemDefault
-                    ? AudioEndpointSelection.SystemDefault
-                    : AudioEndpointSelection.Specific,
-                EndpointId = microphone.IsSystemDefault ? null : microphone.EndpointId,
-                DisplayName = microphone.DisplayName,
-            };
-        return profile with { Audio = profile.Audio with { Microphone = endpoint } };
-    }
+        => AudioSettingsEditor.SelectMicrophone(profile, microphone);
 
     public static string CreateOpaqueColor(byte red, byte green, byte blue) =>
         string.Create(CultureInfo.InvariantCulture, $"#{red:X2}{green:X2}{blue:X2}FF");

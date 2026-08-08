@@ -19,7 +19,7 @@
                     <Button x:Name="EasyNavigation" Content="かんたん設定" Height="46" Margin="0,0,0,6" Click="OnEasyNavigationClick" />
                     <Button x:Name="ExpressionsNavigation" Content="表情・画像" Height="46" Margin="0,0,0,6" Click="OnExpressionsNavigationClick" />
                     <Button x:Name="BackgroundNavigation" Content="背景・表示" Height="46" Margin="0,0,0,6" Click="OnBackgroundNavigationClick" />
-                    <Button Content="詳細設定（準備中）" Height="42" IsEnabled="False" />
+                    <Button x:Name="AdvancedNavigation" Content="詳細設定" Height="46" Click="OnAdvancedNavigationClick" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
                     <Separator Margin="0,12" />
@@ -70,8 +70,12 @@
 
                         <Border Style="{StaticResource SettingsCard}">
                             <StackPanel>
-                                <TextBlock Text="マイク" Style="{StaticResource SettingsHeading}" />
-                                <ComboBox ItemsSource="{Binding Microphones}" SelectedItem="{Binding SelectedMicrophone}" DisplayMemberPath="DisplayName" Margin="0,12,0,0" Height="34" />
+                                <TextBlock Text="{Binding AudioInputHeading}" Style="{StaticResource SettingsHeading}" />
+                                <TextBlock Text="{Binding AudioInputDescription}" Margin="0,8,0,0" Foreground="#627D98" />
+                                <ComboBox ItemsSource="{Binding Microphones}" SelectedItem="{Binding SelectedMicrophone}" DisplayMemberPath="DisplayName" Margin="0,12,0,0" Height="34"
+                                          Visibility="{Binding IsMicrophoneMode, Converter={StaticResource BooleanToVisibility}}" />
+                                <Button Content="入力方法を変更" HorizontalAlignment="Left" Padding="12,4" Margin="0,10,0,0" Click="OnAdvancedNavigationClick"
+                                        Visibility="{Binding IsLoopbackMode, Converter={StaticResource BooleanToVisibility}}" />
                                 <ProgressBar Minimum="0" Maximum="1" Value="{Binding AudioLevel, Mode=OneWay}" Height="12" Margin="0,12,0,0" />
                                 <DockPanel Margin="0,6,0,0">
                                     <Button DockPanel.Dock="Right" Content="再検出" Padding="12,3" Click="OnRefreshMicrophonesClick" />
@@ -217,6 +221,87 @@
                                     <Button Content="キャラクター画面を前面に表示" Padding="14,7" Margin="0,0,8,8" Click="OnShowOutputClick" />
                                     <Button Content="位置と大きさを元に戻す" Padding="14,7" Margin="0,0,0,8" Click="OnResetPlacementClick" />
                                 </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="AdvancedPanel" Visibility="Collapsed">
+                        <TextBlock Text="詳細設定" FontSize="28" FontWeight="SemiBold" Foreground="#24364B" />
+                        <TextBlock Text="必要な項目だけ調整できます。通常は変更しなくても使えます。" Margin="0,6,0,22" Foreground="#627D98" />
+
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel>
+                                <TextBlock Text="音声入力" Style="{StaticResource SettingsHeading}" />
+                                <TextBlock Text="キャラクターを動かす音を選びます。" Margin="0,6,0,0" Foreground="#627D98" />
+                                <ComboBox SelectedIndex="{Binding AudioModeIndex}" Height="36" Margin="0,14,0,0">
+                                    <ComboBoxItem Content="マイク（推奨）" />
+                                    <ComboBoxItem Content="PC全体の音" />
+                                </ComboBox>
+
+                                <StackPanel Margin="0,14,0,0" Visibility="{Binding IsMicrophoneMode, Converter={StaticResource BooleanToVisibility}}">
+                                    <TextBlock Text="入力元" FontWeight="SemiBold" />
+                                    <ComboBox ItemsSource="{Binding Microphones}" SelectedItem="{Binding SelectedMicrophone}" DisplayMemberPath="DisplayName" Height="34" Margin="0,7,0,0" />
+                                    <TextBlock Text="マイクの声に反応します。通常はこちらがおすすめです。" Margin="0,7,0,0" Foreground="#627D98" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <StackPanel Margin="0,14,0,0" Visibility="{Binding IsLoopbackMode, Converter={StaticResource BooleanToVisibility}}">
+                                    <TextBlock Text="入力元" FontWeight="SemiBold" />
+                                    <ComboBox ItemsSource="{Binding PlaybackDevices}" SelectedItem="{Binding SelectedPlaybackDevice}" DisplayMemberPath="DisplayName" Height="34" Margin="0,7,0,0" />
+                                    <TextBlock Text="PCで再生される音に反応します。" Margin="0,7,0,0" Foreground="#627D98" />
+                                </StackPanel>
+
+                                <ProgressBar Minimum="0" Maximum="1" Value="{Binding AudioLevel, Mode=OneWay}" Height="12" Margin="0,14,0,0" />
+                                <DockPanel Margin="0,7,0,0">
+                                    <Button DockPanel.Dock="Right" Content="再検出" Padding="12,3" Click="OnRefreshAudioInputsClick" />
+                                    <TextBlock Text="{Binding VoiceStatus}" Foreground="#486581" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock Text="指定したアプリだけの音声取得は、対応方式を検証してから追加します。" Margin="0,14,0,0" FontSize="12" Foreground="#829AB1" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel>
+                                <TextBlock Text="ホットキー" Style="{StaticResource SettingsHeading}" />
+                                <TextBlock Text="表情切り替え・設定を開く" Margin="0,6,0,12" Foreground="#627D98" />
+                                <ItemsControl ItemsSource="{Binding HotkeyBindings}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Padding="10" Margin="0,0,0,7" CornerRadius="6" BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="White" />
+                                                        <Setter Property="BorderBrush" Value="#D9E2EC" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsListening}" Value="True">
+                                                                <Setter Property="Background" Value="#EAF5FF" />
+                                                                <Setter Property="BorderBrush" Value="#4299E1" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="130" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding ShownText}" VerticalAlignment="Center" Foreground="#486581" Margin="8,0" />
+                                                        <Button Grid.Column="2" Content="{Binding ActionText}" Padding="11,4" Click="OnHotkeyActionClick" />
+                                                        <Button Grid.Column="3" Content="解除" Padding="11,4" Margin="6,0,0,0" Click="OnClearHotkeyClick"
+                                                                Visibility="{Binding IsAssigned, Converter={StaticResource BooleanToVisibility}}" />
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding ErrorText}" Margin="138,6,0,0" Foreground="#C53030" TextWrapping="Wrap"
+                                                               Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibility}}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Button Content="すべて解除" HorizontalAlignment="Left" Padding="12,5" Margin="0,8,0,0" Click="OnClearAllHotkeysClick" />
+                                <TextBlock Text="文字・数字・記号にはCtrl、Alt、Shift、Windowsのいずれかを組み合わせてください。F1～F24は単独でも設定できます。" Margin="0,10,0,0" FontSize="12" Foreground="#829AB1" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

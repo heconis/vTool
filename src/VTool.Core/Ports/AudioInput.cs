@@ -8,7 +8,11 @@ public interface IAudioInputMonitor : IDisposable
 
     IReadOnlyList<AudioInputDevice> GetActiveCaptureDevices();
 
-    void Start(string endpointId);
+    IReadOnlyList<AudioInputDevice> GetActiveRenderDevices();
+
+    void StartMicrophone(string endpointId);
+
+    void StartLoopback(string endpointId);
 
     void Stop();
 }

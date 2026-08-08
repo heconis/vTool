@@ -100,9 +100,17 @@ public partial class CharacterOutputWindow : Window
             handled = true;
         }
         else if (message == GlobalHotkeyController.HotkeyMessage
-            && _hotkeys?.TryResolve(wParam, out var expressionId) == true)
+            && _hotkeys?.TryResolve(wParam, out var target) == true)
         {
-            _viewModel.SelectExpressionFromHotkey(expressionId);
+            if (target.OpensSettings)
+            {
+                ShowSettings();
+            }
+            else if (target.ExpressionId is { } expressionId)
+            {
+                _viewModel.SelectExpressionFromHotkey(expressionId);
+            }
+
             handled = true;
         }
 
@@ -289,10 +297,14 @@ public partial class CharacterOutputWindow : Window
     {
         if (_hotkeys is not null)
         {
-            _viewModel.LogHotkeyRegistrationFailures(
-                _hotkeys.Rebuild(_viewModel.DefaultExpressionHotkeys));
+            _viewModel.SetHotkeyRegistrationFailures(
+                _hotkeys.Rebuild(_viewModel.HotkeyRegistrations));
         }
     }
+
+    internal void SuspendHotkeysForCapture() => _hotkeys?.Rebuild([]);
+
+    internal void ResumeHotkeysAfterCapture() => RebuildHotkeys();
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
