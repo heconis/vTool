@@ -12,6 +12,8 @@ public sealed record FirstRunDraft
 
     public ManagedAsset? NormalImage { get; init; }
 
+    public bool ImportedLegacyProfile { get; init; }
+
     public AudioInputDevice? Microphone { get; init; }
 
     public required DateTimeOffset UpdatedAtUtc { get; init; }

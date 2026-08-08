@@ -30,6 +30,10 @@ public sealed class AppDataPaths
 
     public string MigrationBackupsPath => Path.Combine(MigrationPath, "backups");
 
+    public string LegacyMigrationResultPath => Path.Combine(MigrationPath, "legacy-v2-result.json");
+
+    public string LegacySettingsDatabasePath => Path.Combine(RootPath, "settings.db");
+
     public string LogsPath => Path.Combine(RootPath, "logs");
 
     public void EnsureCreated()

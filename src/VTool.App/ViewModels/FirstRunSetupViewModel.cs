@@ -6,6 +6,7 @@ using VTool.Core.Models;
 using VTool.Core.Ports;
 using VTool.Infrastructure.Assets;
 using VTool.Infrastructure.Diagnostics;
+using VTool.Infrastructure.Migration;
 using VTool.Infrastructure.Setup;
 
 namespace VTool.App.ViewModels;
@@ -33,6 +34,8 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
     private string? _errorMessage;
     private bool _isBusy;
     private bool _suppressMicrophoneSelection;
+    private LegacyMigrationPreview? _legacyPreview;
+    private string? _legacyImportNotice;
     private bool _disposed;
 
     public FirstRunSetupViewModel(
@@ -62,6 +65,8 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         RescanMicrophonesCommand = new AsyncRelayCommand(RescanMicrophonesAsync, () => !IsBusy);
         FinishCommand = new AsyncRelayCommand(FinishAsync, () => HasImage && HasMicrophones && !IsBusy);
         SkipMicrophoneCommand = new AsyncRelayCommand(SkipMicrophoneAsync, () => HasImage && !IsBusy);
+        ImportLegacyCommand = new AsyncRelayCommand(ImportLegacyAsync, () => LegacyPreview is not null && !IsBusy);
+        StartNewCommand = new AsyncRelayCommand(StartNewAsync, () => !IsBusy);
 
         _audioInputMonitor.LevelChanged += OnAudioLevelChanged;
         if (draft.NormalImage is not null)
@@ -84,6 +89,10 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand SkipMicrophoneCommand { get; }
 
+    public AsyncRelayCommand ImportLegacyCommand { get; }
+
+    public AsyncRelayCommand StartNewCommand { get; }
+
     public SetupStep CurrentStep
     {
         get => _currentStep;
@@ -93,6 +102,9 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(IsImageStep));
                 OnPropertyChanged(nameof(IsMicrophoneStep));
+                OnPropertyChanged(nameof(IsLegacyImportStep));
+                OnPropertyChanged(nameof(IsSetupStepsVisible));
+                OnPropertyChanged(nameof(IsEmptyPreviewVisible));
             }
         }
     }
@@ -100,6 +112,49 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
     public bool IsImageStep => CurrentStep == SetupStep.Image;
 
     public bool IsMicrophoneStep => CurrentStep == SetupStep.Microphone;
+
+    public bool IsLegacyImportStep => CurrentStep == SetupStep.LegacyImport;
+
+    public bool IsSetupStepsVisible => !IsLegacyImportStep;
+
+    public bool IsEmptyPreviewVisible => !HasImage && !IsLegacyImportStep;
+
+    public LegacyMigrationPreview? LegacyPreview
+    {
+        get => _legacyPreview;
+        private set
+        {
+            if (SetProperty(ref _legacyPreview, value))
+            {
+                OnPropertyChanged(nameof(LegacyExpressionSummary));
+                OnPropertyChanged(nameof(LegacyImageSummary));
+                OnPropertyChanged(nameof(LegacySettingsSummary));
+                ImportLegacyCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string LegacyExpressionSummary => $"表情：{LegacyPreview?.ExpressionCount ?? 0}個";
+
+    public string LegacyImageSummary => $"画像：{LegacyPreview?.AvailableImageCount ?? 0}枚";
+
+    public string LegacySettingsSummary => LegacyPreview is null
+        ? string.Empty
+        : $"設定：{string.Join("・", LegacyPreview.DetectedSettings)}";
+
+    public string? LegacyImportNotice
+    {
+        get => _legacyImportNotice;
+        private set
+        {
+            if (SetProperty(ref _legacyImportNotice, value))
+            {
+                OnPropertyChanged(nameof(HasLegacyImportNotice));
+            }
+        }
+    }
+
+    public bool HasLegacyImportNotice => !string.IsNullOrWhiteSpace(LegacyImportNotice);
 
     public BitmapSource? PreviewImage
     {
@@ -189,6 +244,21 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            LegacyPreview = await _setupService.DetectLegacySettingsAsync(_draft, _applicationSettings)
+                .ConfigureAwait(true);
+            if (LegacyPreview is not null)
+            {
+                CurrentStep = SetupStep.LegacyImport;
+                return;
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.Warning("setup.legacyDetectionFailed", exception.Message);
+        }
+
         if (IsMicrophoneStep)
         {
             await RescanMicrophonesAsync().ConfigureAwait(true);
@@ -274,6 +344,65 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         {
             ErrorMessage = "設定を保存できませんでした。もう一度お試しください。";
             _logger.Error("setup.nextFailed", "Could not move to microphone step.", exception);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task ImportLegacyAsync()
+    {
+        IsBusy = true;
+        ErrorMessage = null;
+        try
+        {
+            var completion = await _setupService.ImportLegacySettingsAsync(
+                _draft,
+                _applicationSettings).ConfigureAwait(true);
+            _draft = completion.Draft;
+            _applicationSettings = completion.ApplicationSettings;
+            LegacyImportNotice = completion.Result.Status == LegacyMigrationStatus.PartialSuccess
+                ? $"以前の設定を一部引き継ぎました（表情{completion.Result.RestoredExpressionCount}個・画像{completion.Result.RestoredImageCount}枚）。読み込めなかった画像は後から設定できます。マイクを選び直してください。"
+                : $"以前の設定を引き継ぎました（表情{completion.Result.RestoredExpressionCount}個・画像{completion.Result.RestoredImageCount}枚）。マイクを選び直してください。";
+            LoadDraftImage();
+            CurrentStep = SetupStep.Microphone;
+            await RescanMicrophonesCoreAsync().ConfigureAwait(true);
+            _logger.Information(
+                "setup.legacyImported",
+                $"Imported legacy settings with status {completion.Result.Status}.");
+        }
+        catch (LegacyMigrationException exception)
+        {
+            ErrorMessage = "設定を引き継げませんでした。もう一度試すか、新しく始めてください。";
+            _logger.Error("setup.legacyImportFailed", "Legacy migration failed.", exception);
+        }
+        catch (Exception exception)
+        {
+            ErrorMessage = "設定を引き継げませんでした。もう一度試すか、新しく始めてください。";
+            _logger.Error("setup.legacyImportFailed", "Legacy migration failed.", exception);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task StartNewAsync()
+    {
+        IsBusy = true;
+        ErrorMessage = null;
+        try
+        {
+            _applicationSettings = await _setupService.DeclineLegacySettingsAsync(_applicationSettings)
+                .ConfigureAwait(true);
+            LegacyPreview = null;
+            CurrentStep = SetupStep.Image;
+        }
+        catch (Exception exception)
+        {
+            ErrorMessage = "選択を保存できませんでした。もう一度お試しください。";
+            _logger.Error("setup.legacyDeclineFailed", "Could not decline legacy import.", exception);
         }
         finally
         {
@@ -447,6 +576,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         ImageFileName = _draft.NormalImage.OriginalFileName;
         ImageDetails = $"{FormatMediaType(_draft.NormalImage.MediaType)} ・ {_draft.NormalImage.PixelWidth} × {_draft.NormalImage.PixelHeight}";
         OnPropertyChanged(nameof(HasImage));
+        OnPropertyChanged(nameof(IsEmptyPreviewVisible));
         RaiseCommandStates();
     }
 
@@ -485,6 +615,8 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         RescanMicrophonesCommand.RaiseCanExecuteChanged();
         FinishCommand.RaiseCanExecuteChanged();
         SkipMicrophoneCommand.RaiseCanExecuteChanged();
+        ImportLegacyCommand.RaiseCanExecuteChanged();
+        StartNewCommand.RaiseCanExecuteChanged();
     }
 
     private static string FormatMediaType(string mediaType) => mediaType switch
