@@ -23,6 +23,11 @@
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
                     <Separator Margin="0,12" />
+                    <Button x:Name="AboutNavigation"
+                            Content="vToolについて"
+                            Height="42"
+                            Margin="0,0,0,10"
+                            Click="OnAboutNavigationClick" />
                     <TextBlock Text="設定は変更すると自動で保存されます。" TextWrapping="Wrap" FontSize="12" Foreground="#627D98" />
                 </StackPanel>
             </DockPanel>
@@ -305,12 +310,60 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
+
+                    <StackPanel x:Name="AboutPanel" Visibility="Collapsed">
+                        <TextBlock Text="vToolについて" FontSize="28" FontWeight="SemiBold" Foreground="#24364B" />
+                        <TextBlock Text="バージョン情報とアップデートを確認できます。" Margin="0,6,0,22" Foreground="#627D98" />
+
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel>
+                                <TextBlock Text="現在のバージョン" Style="{StaticResource SettingsHeading}" />
+                                <TextBlock Text="{Binding CurrentVersionText}" Margin="0,10,0,0" FontSize="22" FontWeight="SemiBold" Foreground="#1688CE" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel>
+                                <TextBlock Text="アップデート" Style="{StaticResource SettingsHeading}" />
+                                <TextBlock Text="{Binding UpdateStatusText}" Margin="0,10,0,0" FontSize="16" FontWeight="SemiBold" Foreground="#334E68" TextWrapping="Wrap" />
+
+                                <Border Margin="0,14,0,0" Padding="14" Background="#EFF8FD" BorderBrush="#A9D2E8" BorderThickness="1" CornerRadius="7"
+                                        Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BooleanToVisibility}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding AvailableVersionText, StringFormat={}{0}を利用できます}" FontSize="18" FontWeight="SemiBold" Foreground="#126B9E" />
+                                        <TextBlock Text="主な変更" Margin="0,12,0,0" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding UpdateReleaseNotes}" Margin="0,6,0,0" Foreground="#486581" TextWrapping="Wrap" MaxHeight="160" />
+                                    </StackPanel>
+                                </Border>
+
+                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding UpdateProgress, Mode=OneWay}" Height="14" Margin="0,16,0,0"
+                                             Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BooleanToVisibility}}" />
+
+                                <WrapPanel Margin="0,16,0,0">
+                                    <Button Content="アップデートを確認" Padding="14,7" Margin="0,0,8,8" Click="OnCheckForUpdatesClick"
+                                            IsEnabled="{Binding CanCheckForUpdates}" />
+                                    <Button Content="アップデートする" Padding="14,7" Margin="0,0,8,8" Click="OnInstallUpdateClick"
+                                            IsEnabled="{Binding CanInstallUpdate}"
+                                            Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BooleanToVisibility}}" />
+                                    <Button Content="キャンセル" Padding="14,7" Margin="0,0,8,8" Click="OnCancelUpdateClick"
+                                            Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BooleanToVisibility}}" />
+                                </WrapPanel>
+
+                                <Expander Header="エラーの詳細" Margin="0,12,0,0"
+                                          Visibility="{Binding HasUpdateErrorDetails, Converter={StaticResource BooleanToVisibility}}">
+                                    <TextBlock Text="{Binding UpdateErrorDetails}" Margin="0,8,0,0" Foreground="#7A3E32" TextWrapping="Wrap" />
+                                </Expander>
+                                <TextBlock Text="アップデートの確認だけでは、ダウンロードや再起動は行いません。" Margin="0,14,0,0" FontSize="12" Foreground="#627D98" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </Grid>
             </ScrollViewer>
         </Grid>
 
         <Border Grid.Column="2" Margin="0" Background="#EEF6FA" BorderBrush="#D4E5F0" BorderThickness="1,0,0,0">
-            <Grid Margin="22,28">
+            <Grid>
+            <Grid x:Name="LivePreviewPanel" Margin="22,28">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <TextBlock Text="ライブプレビュー" FontSize="18" FontWeight="SemiBold" Foreground="#24364B" />
                 <Border x:Name="PreviewBorder" Grid.Row="1" Margin="0,18" Background="#EAF5FF" CornerRadius="10" ClipToBounds="True">
@@ -323,6 +376,14 @@
                     <TextBlock Text="{Binding CurrentExpressionName, StringFormat=現在の表情：{0}}" TextAlignment="Center" Foreground="#486581" />
                     <TextBlock Text="{Binding CurrentMouthText}" TextAlignment="Center" Foreground="#486581" Margin="0,3,0,0" />
                 </StackPanel>
+            </Grid>
+            <StackPanel x:Name="AboutBrandPanel" Margin="28" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                <Border Width="112" Height="112" Background="White" BorderBrush="#8FC8E7" BorderThickness="2" CornerRadius="56">
+                    <TextBlock Text="v" FontSize="58" FontWeight="Bold" Foreground="#1688CE" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="vTool" Margin="0,22,0,0" FontSize="30" FontWeight="Bold" Foreground="#20415A" HorizontalAlignment="Center" />
+                <TextBlock Text="いつもご利用ありがとうございます" Margin="0,10,0,0" Foreground="#627D98" TextAlignment="Center" />
+            </StackPanel>
             </Grid>
         </Border>
     </Grid>

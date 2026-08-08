@@ -1,8 +1,8 @@
 # コード署名とSmartScreen対応
 
 状態: Accepted  
-版: 1.0  
-最終更新: 2026-08-02
+版: 1.1
+最終更新: 2026-08-08
 
 ## 1. 目的
 
@@ -55,12 +55,14 @@ SignPath Foundationは既に公開・保守されているプロジェクトで�
 
 1. 保護されたリリースタグからGitHub Actionsを開始する。
 2. 依存関係を復元し、テストとリリースビルドを行う。
-3. Velopack用の成果物を作成する。
-4. 署名対象をSignPathの検証・承認処理へ送る。
-5. 承認者がリリース内容を確認し、署名を許可する。
-6. 署名済み成果物の署名、製品名、バージョン、タイムスタンプを自動検証する。
-7. SHA-256チェックサムを生成する。
+3. vTool本体の署名対象をSignPathの検証・承認処理へ送り、承認者が署名を許可する。
+4. 署名済みのvTool本体をVelopackでパッケージ化する。
+5. 生成したインストーラーをSignPathへ送り、承認後に署名済み成果物を取得する。
+6. 署名、製品名、バージョン、タイムスタンプを自動検証する。
+7. 署名処理がすべて終わった後にSHA-256チェックサムを生成する。
 8. 検証済みの同一成果物をGitHub ReleasesとBOOTHへ公開する。
+
+アプリ本体をパッケージ生成後に差し替えると、Velopackの更新メタデータとパッケージの整合性を壊すため、この順序を変更しない。
 
 秘密鍵や署名用資格情報をソースリポジトリ、ビルド成果物、ログへ保存しない。
 
@@ -74,6 +76,8 @@ SignPath Foundationは既に公開・保守されているプロジェクトで�
 - コミッター、レビュー担当、署名承認者を定義する。
 - `Code signing policy`を公開し、SignPath Foundationによる署名であることを明記する。
 - 署名申請前に、署名対象と同じ構成の公開版を1回リリースする。
+
+申請承認前は、GitHub Actionsから未署名のDraft Releaseだけを作成する。SignPathのOrganization ID、Project slug、Signing policy slug、Artifact configuration slugが発行された後に署名ジョブを追加し、推測した識別子や署名を省略して公開へ進む経路は作らない。
 
 ## 6. 利用者への表示
 
@@ -94,6 +98,7 @@ SignPath Foundationは既に公開・保守されているプロジェクトで�
 
 - [技術スタックと配布構成](technology-stack.md)
 - [オープンソースライセンス方針](licensing.md)
+- [リリース手順](../development/release-process.md)
 - [製品要件](../product-requirements.md)
 - [0018: SignPath Foundationを第一候補としてコード署名する](../decisions/0018-code-signing-and-smartscreen.md)
 - [Microsoft: SmartScreen reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)

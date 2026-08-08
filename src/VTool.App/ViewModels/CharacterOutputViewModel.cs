@@ -20,12 +20,17 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 {
     public event EventHandler? ExpressionHotkeysChanged;
 
+    public event EventHandler<ApplicationUpdateCheckResult>? UpdateAvailable;
+
+    public event EventHandler? UpdateApplyRequested;
+
     private readonly IAudioInputMonitor _audioInputMonitor;
     private readonly ApplicationSettingsRepository _applicationSettingsRepository;
     private readonly ProfileRepository _profileRepository;
     private readonly RollingFileLogger _logger;
     private readonly AppDataPaths _paths;
     private readonly ManagedImageImporter _imageImporter;
+    private readonly IApplicationUpdateService _updateService;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private readonly bool _reducedMotion;
     private readonly Stopwatch _animationClock = Stopwatch.StartNew();
@@ -61,6 +66,13 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private bool _isBlinking;
     private double _breathingOffsetY;
     private bool _disposed;
+    private ApplicationUpdateCheckResult? _lastUpdateCheck;
+    private CancellationTokenSource? _updateCancellation;
+    private bool _isCheckingForUpdates;
+    private bool _isDownloadingUpdate;
+    private int _updateProgress;
+    private string _updateStatusText = "アップデートを確認できます";
+    private string? _updateErrorDetails;
 
     public CharacterOutputViewModel(
         CharacterProfile profile,
@@ -71,6 +83,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         ProfileRepository profileRepository,
         AppDataPaths paths,
         ManagedImageImporter imageImporter,
+        IApplicationUpdateService updateService,
         RollingFileLogger logger)
     {
         _profile = profile ?? throw new ArgumentNullException(nameof(profile));
@@ -82,6 +95,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _profileRepository = profileRepository ?? throw new ArgumentNullException(nameof(profileRepository));
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         _imageImporter = imageImporter ?? throw new ArgumentNullException(nameof(imageImporter));
+        _updateService = updateService ?? throw new ArgumentNullException(nameof(updateService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _avatar = profile.Display.Avatar;
         _reducedMotion = profile.Motion.ReducedMotion || !SystemParameters.ClientAreaAnimation;
@@ -93,6 +107,75 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         RefreshHotkeyBindings();
         UpdateResolvedImage();
         _audioInputMonitor.LevelChanged += OnAudioLevelChanged;
+        RestorePersistedUpdateState();
+    }
+
+    public string CurrentVersionText => $"v{_updateService.CurrentVersion}";
+
+    public string AvailableVersionText => _lastUpdateCheck?.AvailableVersion is { } version
+        ? $"v{version}"
+        : string.Empty;
+
+    public string UpdateStatusText
+    {
+        get => _updateStatusText;
+        private set => SetProperty(ref _updateStatusText, value);
+    }
+
+    public string UpdateReleaseNotes => string.IsNullOrWhiteSpace(_lastUpdateCheck?.ReleaseNotes)
+        ? "主な変更はGitHub Releasesで確認できます。"
+        : _lastUpdateCheck.ReleaseNotes;
+
+    public string? UpdateErrorDetails
+    {
+        get => _updateErrorDetails;
+        private set
+        {
+            if (SetProperty(ref _updateErrorDetails, value))
+            {
+                OnPropertyChanged(nameof(HasUpdateErrorDetails));
+            }
+        }
+    }
+
+    public bool HasUpdateErrorDetails => !string.IsNullOrWhiteSpace(UpdateErrorDetails);
+
+    public bool HasAvailableUpdate => _lastUpdateCheck?.Availability == ApplicationUpdateAvailability.Available;
+
+    public bool IsCheckingForUpdates
+    {
+        get => _isCheckingForUpdates;
+        private set
+        {
+            if (SetProperty(ref _isCheckingForUpdates, value))
+            {
+                NotifyUpdateCommandState();
+            }
+        }
+    }
+
+    public bool IsDownloadingUpdate
+    {
+        get => _isDownloadingUpdate;
+        private set
+        {
+            if (SetProperty(ref _isDownloadingUpdate, value))
+            {
+                NotifyUpdateCommandState();
+            }
+        }
+    }
+
+    public bool IsUpdateBusy => IsCheckingForUpdates || IsDownloadingUpdate;
+
+    public bool CanCheckForUpdates => !IsUpdateBusy;
+
+    public bool CanInstallUpdate => HasAvailableUpdate && !IsUpdateBusy;
+
+    public int UpdateProgress
+    {
+        get => _updateProgress;
+        private set => SetProperty(ref _updateProgress, value);
     }
 
     public BitmapSource CharacterImage
@@ -658,6 +741,85 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
     }
 
+    public async Task InitializeUpdatesAsync(CancellationToken cancellationToken = default)
+    {
+        await ReconcilePendingUpdateAsync(cancellationToken).ConfigureAwait(true);
+        await CheckForUpdatesAsync(notifyWhenAvailable: true, cancellationToken).ConfigureAwait(true);
+    }
+
+    public Task CheckForUpdatesAsync(CancellationToken cancellationToken = default) =>
+        CheckForUpdatesAsync(notifyWhenAvailable: false, cancellationToken);
+
+    public async Task DownloadAndApplyUpdateAsync(CancellationToken cancellationToken = default)
+    {
+        if (!CanInstallUpdate || _lastUpdateCheck?.AvailableVersion is not { } targetVersion)
+        {
+            return;
+        }
+
+        IsDownloadingUpdate = true;
+        UpdateProgress = 0;
+        UpdateErrorDetails = null;
+        UpdateStatusText = "アップデートをダウンロードしています… 0%";
+        _updateCancellation?.Dispose();
+        _updateCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        try
+        {
+            if (!await SaveProfileCoreAsync(_updateCancellation.Token).ConfigureAwait(true)
+                || !await SaveSettingsCoreAsync(_updateCancellation.Token).ConfigureAwait(true))
+            {
+                UpdateStatusText = "設定を保存できなかったため、アップデートを開始しませんでした";
+                return;
+            }
+
+            var progress = new Progress<int>(value =>
+            {
+                UpdateProgress = Math.Clamp(value, 0, 100);
+                UpdateStatusText = $"アップデートをダウンロードしています… {UpdateProgress}%";
+            });
+            await _updateService.DownloadAsync(progress, _updateCancellation.Token).ConfigureAwait(true);
+            UpdateProgress = 100;
+            UpdateStatusText = "再起動してアップデートします";
+            _applicationSettings = _applicationSettings with
+            {
+                Update = _applicationSettings.Update with
+                {
+                    PendingTargetVersion = targetVersion,
+                    LastResult = "applying",
+                },
+            };
+            _settingsRevision++;
+            if (!await SaveSettingsCoreAsync(_updateCancellation.Token).ConfigureAwait(true))
+            {
+                UpdateStatusText = "設定を保存できなかったため、アップデートを開始しませんでした";
+                return;
+            }
+
+            _updateService.BeginApplyAndRestart();
+            UpdateApplyRequested?.Invoke(this, EventArgs.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            UpdateStatusText = "アップデートをキャンセルしました";
+            await SaveUpdateResultAsync("cancelled", CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            UpdateStatusText = "アップデートできませんでした。現在のバージョンで動作を継続します。";
+            UpdateErrorDetails = exception.Message;
+            _logger.Error("update.downloadFailed", "Could not download or apply the update.", exception);
+            await SaveUpdateResultAsync("download-failed", CancellationToken.None).ConfigureAwait(true);
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+            _updateCancellation?.Dispose();
+            _updateCancellation = null;
+        }
+    }
+
+    public void CancelUpdateDownload() => _updateCancellation?.Cancel();
+
     internal void LogRendererFailure(Exception exception) =>
         _logger.Error("output.rendererFailed", "Direct3D output is unavailable; using WPF fallback.", exception);
 
@@ -834,6 +996,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        _updateCancellation?.Cancel();
+        _updateCancellation?.Dispose();
         _audioInputMonitor.LevelChanged -= OnAudioLevelChanged;
         _audioInputMonitor.Stop();
     }
@@ -1122,6 +1286,142 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSaveError));
         OnPropertyChanged(nameof(SaveStatusText));
     }
+
+    private void RestorePersistedUpdateState()
+    {
+        UpdateStatusText = _applicationSettings.Update.LastResult switch
+        {
+            "updated" => "アップデートが完了しました",
+            "apply-failed" => "アップデートできませんでした。現在のバージョンで動作しています。",
+            "check-failed" => "アップデートを確認できませんでした",
+            "download-failed" => "アップデートできませんでした",
+            "cancelled" => "前回のアップデートはキャンセルされました",
+            _ => "アップデートを確認できます",
+        };
+    }
+
+    private async Task ReconcilePendingUpdateAsync(CancellationToken cancellationToken)
+    {
+        var pending = _applicationSettings.Update.PendingTargetVersion;
+        if (string.IsNullOrWhiteSpace(pending))
+        {
+            return;
+        }
+
+        var succeeded = string.Equals(
+            NormalizeVersion(pending),
+            NormalizeVersion(_updateService.CurrentVersion),
+            StringComparison.OrdinalIgnoreCase);
+        _applicationSettings = _applicationSettings with
+        {
+            Update = _applicationSettings.Update with
+            {
+                PendingTargetVersion = null,
+                LastResult = succeeded ? "updated" : "apply-failed",
+            },
+        };
+        _settingsRevision++;
+        UpdateStatusText = succeeded
+            ? $"v{_updateService.CurrentVersion}へのアップデートが完了しました"
+            : "アップデートできませんでした。現在のバージョンで動作しています。";
+        await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
+    }
+
+    private async Task CheckForUpdatesAsync(
+        bool notifyWhenAvailable,
+        CancellationToken cancellationToken)
+    {
+        if (IsUpdateBusy)
+        {
+            return;
+        }
+
+        IsCheckingForUpdates = true;
+        UpdateErrorDetails = null;
+        UpdateStatusText = "アップデートを確認しています…";
+        try
+        {
+            _lastUpdateCheck = await _updateService.CheckAsync(cancellationToken).ConfigureAwait(true);
+            var resultCode = _lastUpdateCheck.Availability switch
+            {
+                ApplicationUpdateAvailability.Available => "available",
+                ApplicationUpdateAvailability.Latest => "latest",
+                ApplicationUpdateAvailability.NotInstalled => "not-installed",
+                _ => throw new ArgumentOutOfRangeException(),
+            };
+            UpdateStatusText = _lastUpdateCheck.Availability switch
+            {
+                ApplicationUpdateAvailability.Available => $"v{_lastUpdateCheck.AvailableVersion}を利用できます",
+                ApplicationUpdateAvailability.Latest => "最新のバージョンです",
+                ApplicationUpdateAvailability.NotInstalled => "インストール版でアップデートを確認できます",
+                _ => throw new ArgumentOutOfRangeException(),
+            };
+            _applicationSettings = _applicationSettings with
+            {
+                Update = _applicationSettings.Update with
+                {
+                    LastCheckedAtUtc = DateTimeOffset.UtcNow,
+                    PendingTargetVersion = null,
+                    LastResult = resultCode,
+                },
+            };
+            _settingsRevision++;
+            await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
+            NotifyUpdateDetailsChanged();
+            if (notifyWhenAvailable
+                && _lastUpdateCheck.Availability == ApplicationUpdateAvailability.Available)
+            {
+                UpdateAvailable?.Invoke(this, _lastUpdateCheck);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            UpdateStatusText = "アップデートを確認できませんでした";
+            UpdateErrorDetails = exception.Message;
+            _logger.Error("update.checkFailed", "Could not check for updates.", exception);
+            await SaveUpdateResultAsync("check-failed", CancellationToken.None).ConfigureAwait(true);
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+        }
+    }
+
+    private async Task SaveUpdateResultAsync(string result, CancellationToken cancellationToken)
+    {
+        _applicationSettings = _applicationSettings with
+        {
+            Update = _applicationSettings.Update with
+            {
+                LastCheckedAtUtc = DateTimeOffset.UtcNow,
+                LastResult = result,
+            },
+        };
+        _settingsRevision++;
+        await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
+    }
+
+    private void NotifyUpdateDetailsChanged()
+    {
+        OnPropertyChanged(nameof(CurrentVersionText));
+        OnPropertyChanged(nameof(AvailableVersionText));
+        OnPropertyChanged(nameof(UpdateReleaseNotes));
+        OnPropertyChanged(nameof(HasAvailableUpdate));
+        NotifyUpdateCommandState();
+    }
+
+    private void NotifyUpdateCommandState()
+    {
+        OnPropertyChanged(nameof(IsUpdateBusy));
+        OnPropertyChanged(nameof(CanCheckForUpdates));
+        OnPropertyChanged(nameof(CanInstallUpdate));
+    }
+
+    private static string NormalizeVersion(string version) => version.Trim().TrimStart('v', 'V');
 
     private async Task<bool> ApplyProfileUpdateAsync(
         CharacterProfile updated,

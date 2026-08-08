@@ -9,6 +9,7 @@ using VTool.Infrastructure.Audio;
 using VTool.Infrastructure.Diagnostics;
 using VTool.Infrastructure.Persistence;
 using VTool.Infrastructure.Setup;
+using VTool.Infrastructure.Update;
 
 namespace VTool.App;
 
@@ -23,6 +24,7 @@ public partial class App : Application
     private WasapiMicrophoneMonitor? _audioInputMonitor;
     private TaskTrayService? _taskTrayService;
     private string? _alphaDiagnosticsPath;
+    private IApplicationUpdateService? _updateService;
 
     private async void OnStartup(object sender, StartupEventArgs e)
     {
@@ -50,6 +52,7 @@ public partial class App : Application
             _applicationSettingsRepository = new ApplicationSettingsRepository(_paths);
             _profileRepository = new ProfileRepository(_paths);
             _audioInputMonitor = new WasapiMicrophoneMonitor();
+            _updateService = new VelopackApplicationUpdateService();
             var loadResult = await _applicationSettingsRepository.LoadAsync().ConfigureAwait(true);
             if (loadResult.WasMissing)
             {
@@ -250,6 +253,7 @@ public partial class App : Application
             || _applicationSettingsRepository is null
             || _profileRepository is null
             || _paths is null
+            || _updateService is null
             || _logger is null)
         {
             throw new InvalidOperationException("Output services are not initialized.");
@@ -265,6 +269,7 @@ public partial class App : Application
             _profileRepository,
             _paths,
             new ManagedImageImporter(),
+            _updateService,
             _logger);
         var outputWindow = new CharacterOutputWindow(viewModel, _alphaDiagnosticsPath);
         MainWindow = outputWindow;
@@ -280,9 +285,26 @@ public partial class App : Application
         _taskTrayService = new TaskTrayService(
             () => Dispatcher.Invoke(outputWindow.ShowSettings),
             () => Dispatcher.Invoke(outputWindow.Close));
+        viewModel.UpdateAvailable += (_, _) => Dispatcher.Invoke(() =>
+            _taskTrayService?.ShowUpdateAvailable(
+                () => Dispatcher.Invoke(() => outputWindow.ShowSettings(SettingsSection.About))));
+        viewModel.UpdateApplyRequested += (_, _) => Dispatcher.BeginInvoke(outputWindow.Close);
+        _ = InitializeUpdatesSafelyAsync(viewModel);
 
         _firstRunSetupService?.Dispose();
         _firstRunSetupService = null;
+    }
+
+    private async Task InitializeUpdatesSafelyAsync(CharacterOutputViewModel viewModel)
+    {
+        try
+        {
+            await viewModel.InitializeUpdatesAsync().ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            _logger?.Error("update.initializeFailed", "Could not initialize application updates.", exception);
+        }
     }
 
     private static string? GetOptionValue(IReadOnlyList<string> arguments, string option)
