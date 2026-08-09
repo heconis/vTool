@@ -11,6 +11,7 @@
 | --- | --- | --- |
 | [product-requirements.md](product-requirements.md) | 新しい vTool の目的、対象範囲、機能・品質要件 | Accepted |
 | [legacy-specification.md](legacy-specification.md) | vTool v2.31 の実装から読み取った現行仕様 | Reviewed |
+| [user-guide.md](user-guide.md) | インストール、初回設定、OBS、表情、音声、更新の利用者向け手順 | Ready |
 | [user-flows/first-run-setup.md](user-flows/first-run-setup.md) | 初回セットアップの画面、分岐、文言、エラー | Accepted |
 | [design/first-run-setup.md](design/first-run-setup.md) | 初回セットアップのビジュアル基準と画面構成 | Accepted |
 | [design/settings-window.md](design/settings-window.md) | 通常設定ウィンドウの情報設計と画面構成 | Accepted |
@@ -28,6 +29,7 @@
 | [development/release-process.md](development/release-process.md) | インストーラー、更新、未署名ベータ、署名後の公開手順 | Implemented |
 | [development/beta-test-plan.md](development/beta-test-plan.md) | Windows 11実機テスト、公開阻止条件、ベータ公開判定 | Completed |
 | [development/signpath-application.md](development/signpath-application.md) | SignPath Foundation申請要件、説明文、承認後の作業 | Ready |
+| [distribution/booth-listing-v3.md](distribution/booth-listing-v3.md) | v3正式版のBOOTH商品名、説明文、掲載時チェック | Ready |
 | [decisions/0001-product-direction.md](decisions/0001-product-direction.md) | 初期の製品方針と確定事項 | Accepted |
 | [decisions/0002-expression-and-audio-input.md](decisions/0002-expression-and-audio-input.md) | 表情数とPC音入力の方針 | Accepted |
 | [decisions/0003-settings-entry.md](decisions/0003-settings-entry.md) | 設定画面を開く方法 | Accepted |
@@ -56,6 +58,7 @@
 - `Proposed`: 合意待ち。
 - `Accepted`: 採用済み。変更時は理由を意思決定ログへ残す。
 - `Implemented`: 実装と検証が完了している。
+- `Ready`: 内容が確定し、公開または外部作業へ使用できる。
 - `Superseded`: 別の文書または決定で置き換えられた。
 
 ## 運用ルール
