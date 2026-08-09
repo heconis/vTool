@@ -74,7 +74,17 @@ SignPathのOrganization ID、Project slug、Signing policy slug、Artifact confi
 
 署名済みファイルをパッケージ生成後に差し替えない。更新メタデータとパッケージの整合性を維持するため、アプリ本体の署名はVelopackパッケージ生成前に行う。
 
-## 6. アンインストール
+## 6. 正式版公開時の文書切り替え
+
+署名済み成果物と`v3.0.0`の公開日時が確定するまで、READMEの配布状況は公開ベータのまま維持する。正式版を公開するPRまたはリリースコミットで、次を同時に切り替える。
+
+1. READMEの配布状況を`v3.0.0`正式版へ変更し、ダウンロード導線をBOOTHとGitHub Releasesへ向ける。
+2. READMEと利用ガイドのコード署名に関する説明を、実際の署名状態と発行元に合わせる。
+3. [v3.0.0リリースノート](../releases/3.0.0.md)の署名状態を確定する。
+4. [BOOTH掲載文](../distribution/booth-listing-v3.md)のコード署名欄を、署名済みの場合だけ追加する。
+5. GitHub ReleasesとBOOTHの公開後に、[正式公開告知](../distribution/release-announcement-v3.md)の確認項目を完了して投稿する。
+
+## 7. アンインストール
 
 Windows 11の`設定` → `アプリ` → `インストールされているアプリ`からvToolをアンインストールする。
 

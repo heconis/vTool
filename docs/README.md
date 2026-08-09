@@ -30,6 +30,8 @@
 | [development/beta-test-plan.md](development/beta-test-plan.md) | Windows 11実機テスト、公開阻止条件、ベータ公開判定 | Completed |
 | [development/signpath-application.md](development/signpath-application.md) | SignPath Foundation申請要件、説明文、承認後の作業 | Ready |
 | [distribution/booth-listing-v3.md](distribution/booth-listing-v3.md) | v3正式版のBOOTH商品名、説明文、掲載時チェック | Ready |
+| [distribution/release-announcement-v3.md](distribution/release-announcement-v3.md) | v3正式公開時のX告知文、画像、投稿順 | Ready |
+| [releases/3.0.0.md](releases/3.0.0.md) | v3.0.0正式版のGitHub Release向け説明 | Ready |
 | [decisions/0001-product-direction.md](decisions/0001-product-direction.md) | 初期の製品方針と確定事項 | Accepted |
 | [decisions/0002-expression-and-audio-input.md](decisions/0002-expression-and-audio-input.md) | 表情数とPC音入力の方針 | Accepted |
 | [decisions/0003-settings-entry.md](decisions/0003-settings-entry.md) | 設定画面を開く方法 | Accepted |
