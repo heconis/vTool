@@ -114,6 +114,14 @@ YouTube、Twitchなどの動画投稿、ライブ配信、収益化された配�
 
 vToolはMIT Licenseで公開しています。本ソフトウェアは無保証で提供されます。
 
+🔷 プライバシー
+
+音声と登録画像はPC内で処理し、開発者のサーバーへ送信しません。
+ネットワーク通信は、GitHub Releasesを使用したアップデート確認と、利用者が開始した更新ファイルのダウンロードに使用します。
+
+プライバシーポリシー
+https://github.com/heconis/vTool/blob/main/PRIVACY.md
+
 🔷 作者
 
 X（旧Twitter）
@@ -135,9 +143,6 @@ https://signpath.org/
 
 Code signing policy
 https://github.com/heconis/vTool/blob/main/CODE_SIGNING_POLICY.md
-
-プライバシーポリシー
-https://github.com/heconis/vTool/blob/main/PRIVACY.md
 ```
 
 ## v2からv3へ更新するときの告知
