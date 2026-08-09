@@ -19,4 +19,8 @@
     <ProjectReference Include="..\VTool.Core\VTool.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="VTool.Infrastructure.Tests" />
+  </ItemGroup>
+
 </Project>

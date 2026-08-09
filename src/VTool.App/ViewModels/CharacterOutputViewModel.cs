@@ -34,7 +34,11 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private readonly bool _reducedMotion;
     private readonly Stopwatch _animationClock = Stopwatch.StartNew();
+    private const int AvailableImageCacheCapacity = 8;
     private readonly Dictionary<AssetId, BitmapSource> _availableImages = [];
+    private readonly Dictionary<AssetId, LinkedListNode<AssetId>> _availableImageUsageNodes = [];
+    private readonly LinkedList<AssetId> _availableImageUsage = [];
+    private readonly Dictionary<AssetId, string> _availableImagePaths = [];
     private readonly HashSet<string> _hotkeyRegistrationFailures = new(StringComparer.Ordinal);
     private CharacterProfile _profile;
     private CharacterProfile _lastSavedProfile;
@@ -100,7 +104,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _avatar = profile.Display.Avatar;
         _reducedMotion = profile.Motion.ReducedMotion || !SystemParameters.ClientAreaAnimation;
         _characterImage = BitmapLoader.Load(normalImagePath);
-        LoadAvailableImages();
+        IndexAvailableImages(normalImagePath);
         _imageFileName = FindNormalAsset(profile)?.OriginalFileName ?? Path.GetFileName(normalImagePath);
         _audioModeIndex = profile.Audio.Mode == AudioMode.Loopback ? 1 : 0;
         RefreshExpressions();
@@ -669,7 +673,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 return false;
             }
 
-            _availableImages[imported.AssetId] = replacement;
+            CacheAvailableImage(imported.AssetId, replacement);
+            _availableImagePaths[imported.AssetId] = imagePath;
             if (role == ExpressionImageRole.Normal)
             {
                 ImageFileName = imported.OriginalFileName;
@@ -1447,18 +1452,19 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    private void LoadAvailableImages()
+    private void IndexAvailableImages(string normalImagePath)
     {
         var profileDirectory = _paths.GetProfileDirectory(_profile.ProfileId);
         var knownNormal = FindNormalAsset(_profile);
         if (knownNormal is not null)
         {
-            _availableImages[knownNormal.AssetId] = _characterImage;
+            CacheAvailableImage(knownNormal.AssetId, _characterImage);
+            _availableImagePaths[knownNormal.AssetId] = normalImagePath;
         }
 
         foreach (var asset in _profile.Assets)
         {
-            if (_availableImages.ContainsKey(asset.AssetId))
+            if (_availableImagePaths.ContainsKey(asset.AssetId))
             {
                 continue;
             }
@@ -1468,7 +1474,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 var path = _paths.ResolveContainedRelativePath(profileDirectory, asset.RelativePath);
                 if (File.Exists(path))
                 {
-                    _availableImages[asset.AssetId] = BitmapLoader.Load(path);
+                    _availableImagePaths[asset.AssetId] = path;
                 }
             }
             catch (Exception exception)
@@ -1574,13 +1580,68 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             _profileSaveFailed ? _lastSavedProfile : _profile,
             _mouthPose,
             _isBlinking,
-            assetId => _availableImages.ContainsKey(assetId));
+            assetId => _availableImagePaths.ContainsKey(assetId));
         if (resolved.AssetId is { } assetId
-            && _availableImages.TryGetValue(assetId, out var image)
+            && TryGetAvailableImage(assetId, out var image)
             && !ReferenceEquals(CharacterImage, image))
         {
             CharacterImage = image;
         }
+    }
+
+    private bool TryGetAvailableImage(AssetId assetId, out BitmapSource image)
+    {
+        if (_availableImages.TryGetValue(assetId, out image!))
+        {
+            MarkAvailableImageUsed(assetId);
+            return true;
+        }
+
+        if (!_availableImagePaths.TryGetValue(assetId, out var path))
+        {
+            image = null!;
+            return false;
+        }
+
+        try
+        {
+            image = BitmapLoader.Load(path);
+            CacheAvailableImage(assetId, image);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _availableImagePaths.Remove(assetId);
+            image = null!;
+            _logger.Warning("output.assetUnavailable", $"Could not load asset {assetId}: {exception.Message}");
+            return false;
+        }
+    }
+
+    private void CacheAvailableImage(AssetId assetId, BitmapSource image)
+    {
+        _availableImages[assetId] = image;
+        MarkAvailableImageUsed(assetId);
+        while (_availableImages.Count > AvailableImageCacheCapacity)
+        {
+            var leastRecentlyUsed = _availableImageUsage.First!;
+            _availableImageUsage.RemoveFirst();
+            _availableImageUsageNodes.Remove(leastRecentlyUsed.Value);
+            _availableImages.Remove(leastRecentlyUsed.Value);
+        }
+    }
+
+    private void MarkAvailableImageUsed(AssetId assetId)
+    {
+        if (_availableImageUsageNodes.TryGetValue(assetId, out var existingNode))
+        {
+            _availableImageUsage.Remove(existingNode);
+            _availableImageUsage.AddLast(existingNode);
+            return;
+        }
+
+        var node = _availableImageUsage.AddLast(assetId);
+        _availableImageUsageNodes.Add(assetId, node);
     }
 
     private static AssetId? GetAssignedAssetId(ExpressionImages images, ExpressionImageRole role) => role switch

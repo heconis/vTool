@@ -7,6 +7,7 @@ using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 using Vortice.Mathematics;
+using VTool.Infrastructure.Assets;
 using VTool.Core.Models;
 
 using static Vortice.Direct3D11.D3D11;
@@ -80,14 +81,9 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
             color.rgb *= image.z;
             if (background.w < 0.5)
             {
-                return float4(lerp(background.rgb, color.rgb, color.a), 1.0);
-            }
-
-            if (color.a <= 0.0)
-            {
-                // Transparent PNG pixels may retain arbitrary hidden RGB values. The desktop
-                // swap chain ignores alpha, so clear those values instead of displaying them.
-                color.rgb = 0.0;
+                // Avatar textures use premultiplied RGB so transparent source colors cannot
+                // bleed into scaled edges. Composite them without multiplying alpha twice.
+                return float4(background.rgb * (1.0 - color.a) + color.rgb, 1.0);
             }
 
             return color;
@@ -100,8 +96,12 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
     private readonly ID3D11VertexShader _vertexShader;
     private readonly ID3D11PixelShader _pixelShader;
     private readonly ID3D11Buffer _constantBuffer;
+    private const int AvatarTextureCacheCapacity = 8;
     private readonly Dictionary<BitmapSource, AvatarTexture> _avatarTextures =
         new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<BitmapSource, LinkedListNode<BitmapSource>> _avatarTextureUsageNodes =
+        new(ReferenceEqualityComparer.Instance);
+    private readonly LinkedList<BitmapSource> _avatarTextureUsage = [];
     private readonly ID3D11SamplerState _sampler;
     private AvatarTexture _currentAvatar;
     private IDXGISwapChain1? _swapChain;
@@ -296,6 +296,9 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
         {
             avatar.Dispose();
         }
+        _avatarTextures.Clear();
+        _avatarTextureUsageNodes.Clear();
+        _avatarTextureUsage.Clear();
         _constantBuffer.Dispose();
         _pixelShader.Dispose();
         _vertexShader.Dispose();
@@ -308,12 +311,42 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
     {
         if (_avatarTextures.TryGetValue(source, out var existing))
         {
+            MarkAvatarTextureUsed(source);
             return existing;
         }
 
         var created = CreateAvatarTexture(source);
         _avatarTextures.Add(source, created);
+        MarkAvatarTextureUsed(source);
+        TrimAvatarTextureCache();
         return created;
+    }
+
+    private void MarkAvatarTextureUsed(BitmapSource source)
+    {
+        if (_avatarTextureUsageNodes.TryGetValue(source, out var existingNode))
+        {
+            _avatarTextureUsage.Remove(existingNode);
+            _avatarTextureUsage.AddLast(existingNode);
+            return;
+        }
+
+        var node = _avatarTextureUsage.AddLast(source);
+        _avatarTextureUsageNodes.Add(source, node);
+    }
+
+    private void TrimAvatarTextureCache()
+    {
+        while (_avatarTextures.Count > AvatarTextureCacheCapacity)
+        {
+            var leastRecentlyUsed = _avatarTextureUsage.First!;
+            _avatarTextureUsage.RemoveFirst();
+            _avatarTextureUsageNodes.Remove(leastRecentlyUsed.Value);
+            if (_avatarTextures.Remove(leastRecentlyUsed.Value, out var texture))
+            {
+                texture.Dispose();
+            }
+        }
     }
 
     private AvatarTexture CreateAvatarTexture(
@@ -323,6 +356,7 @@ internal sealed class Direct3DCharacterRenderer : IDisposable
         var stride = checked(converted.PixelWidth * 4);
         var pixels = new byte[checked(stride * converted.PixelHeight)];
         converted.CopyPixels(pixels, stride, 0);
+        AlphaPixelPreprocessor.PremultiplyBgra(pixels);
         var description = new Texture2DDescription
         {
             Width = (uint)converted.PixelWidth,

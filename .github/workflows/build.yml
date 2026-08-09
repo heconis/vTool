@@ -32,6 +32,10 @@ jobs:
       - name: Test
         run: dotnet test vTool.sln --configuration Release --no-restore
 
+      - name: Check dependencies for known vulnerabilities
+        shell: pwsh
+        run: ./eng/verify-dependencies.ps1
+
       - name: Restore product application for win-x64
         run: dotnet restore src/VTool.App/VTool.App.csproj --runtime win-x64
 

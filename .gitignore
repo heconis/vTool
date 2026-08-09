@@ -5,7 +5,7 @@ obj/
 artifacts/
 TestResults/
 publish/
-Releases/
+/Releases/
 *.user
 *.suo
 *.userosscache

@@ -1,33 +1,28 @@
 # Third-party notices
 
-最終更新: 2026-08-02
+最終更新: 2026-08-09
 
 vToolはMIT Licenseで公開する。ただし、外部ライブラリ、フォント、画像、アイコンなど、第三者が権利を持つ要素にはそれぞれのライセンスと利用条件が適用される。
 
-## 新版vTool
+## vTool v3製品版に含まれるコンポーネント
 
-新版は設計段階のため、配布物へ含める外部コンポーネントの最終一覧はまだ確定していない。
-
-正式リリース前に、依存関係を固定したビルドから次の情報を収集し、この文書または配布物内の通知ファイルへ記載する。
-
-- コンポーネント名と使用バージョン
-- 公式URLまたはソースリポジトリ
-- ライセンス名とSPDX識別子
-- 著作権表示
-- ライセンスが要求する本文、NOTICE、帰属表示
-- 実行ファイルへ同梱するか、ビルド時だけ使用するか
-
-外部コンポーネントを追加する際は、MIT LicenseのvToolから利用・再配布できることと、SignPath Foundationのオープンソース署名条件を満たすことを確認する。
-
-### 技術検証で使用中のコンポーネント
-
-次は`spikes`配下の技術検証で使用している。製品版での採用は実装時に再確認する。
+依存関係はNuGetのロック結果を基準とする。同じプロジェクトから分割提供されているパッケージは1行へまとめている。
 
 | コンポーネント | バージョン | 用途 | ライセンス | ソース |
 | --- | --- | --- | --- | --- |
-| NAudio | 2.3.0 | WASAPI音声入力 | MIT | <https://github.com/naudio/NAudio> |
-| Velopack | 1.2.0 | インストール・更新パッケージ | MIT | <https://github.com/velopack/velopack> |
-| Vortice.Windows | 3.8.3 | Direct3D 11描画・シェーダーコンパイル | MIT | <https://github.com/amerkoleci/Vortice.Windows> |
+| .NET Windows Desktop Runtime | 10.0系列 | 自己完結型アプリ実行環境 | MITほか | <https://github.com/dotnet/runtime> |
+| Microsoft.Data.Sqlite / Core | 10.0.10 | 旧版SQLite設定の読み取り | MIT | <https://github.com/dotnet/efcore> |
+| NAudio（Core、Wasapi、WinMM、WinForms、Midi、Asioを含む） | 2.3.0 | マイク・PC音声入力 | MIT | <https://github.com/naudio/NAudio> |
+| SQLitePCLRaw（bundle、core、provider） | 2.1.11 | SQLiteネイティブ連携 | Apache-2.0 | <https://github.com/ericsink/SQLitePCL.raw> |
+| SQLitePCLRaw.lib.e_sqlite3 | 2.1.12 | SQLiteネイティブライブラリ | Apache-2.0 | <https://github.com/ericsink/SQLitePCL.raw> |
+| Velopack | 1.2.0 | インストールとアップデート | MIT | <https://github.com/velopack/velopack> |
+| Vortice.Windows（DirectX、DXGI、D3DCompiler、Direct3D11を含む） | 3.8.3 | Direct3D 11描画 | MIT | <https://github.com/amerkoleci/Vortice.Windows> |
+| Vortice.Mathematics | 2.1.0 | 描画用数値型 | MIT | <https://github.com/amerkoleci/Vortice.Mathematics> |
+| SharpGen.Runtime / COM | 2.4.2-beta | DirectX COM相互運用 | MIT | <https://github.com/SharpGenTools/SharpGenTools> |
+
+各コンポーネントの著作権は、それぞれの著作権者およびコントリビューターに帰属する。ライセンス本文と著作権表示はリンク先のリポジトリおよび配布パッケージを正とする。
+
+外部コンポーネントを追加・更新する際は、MIT LicenseのvToolから利用・再配布できること、通知内容、SignPath Foundationのオープンソース署名条件を再確認する。
 
 ## 画像・フォント・その他の素材
 
@@ -44,7 +39,7 @@ vToolはMIT Licenseで公開する。ただし、外部ライブラリ、フォ�
 ## リリース前チェック
 
 - 依存関係一覧とロックファイルが一致している。
-- 必要なライセンス本文とNOTICEをインストーラーへ同梱している。
+- vToolの`LICENSE.txt`、`THIRD_PARTY_NOTICES.txt`、`PRIVACY.txt`をインストーラーへ同梱している。
 - BOOTH版とGitHub Releases版へ同じ通知ファイルを含めている。
 - 同梱画像、フォント、アイコンの出典と再配布条件を確認している。
 - 削除済み依存関係の不要な通知を整理している。
