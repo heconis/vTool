@@ -38,5 +38,9 @@ secrets/
 *.temp
 tmp/
 
+# Local dependencies and generated preview build for marketing artwork
+product-images/node_modules/
+product-images/dist/
+
 # Local legacy source kept only for specification and migration research
 legacy/
