@@ -86,6 +86,28 @@ public sealed class ExpressionEditorTests
         Assert.Equal(blink.AssetId, updated.Expressions[0].Images.EyesClosedIdle);
     }
 
+    [Fact]
+    public void ReplacingNormalInOneImageMode_PreservesPreviousImageForSpeaking()
+    {
+        var profile = CharacterProfile.CreateDefault("メイン", DateTimeOffset.UtcNow);
+        var initial = CreateAsset("initial.png");
+        profile = ExpressionEditor.AssignImage(
+            profile,
+            profile.ActiveExpressionId,
+            ExpressionImageRole.Normal,
+            initial);
+
+        var replacement = CreateAsset("closed.png");
+        var updated = ExpressionEditor.AssignImage(
+            profile,
+            profile.ActiveExpressionId,
+            ExpressionImageRole.Normal,
+            replacement);
+
+        Assert.Equal(replacement.AssetId, updated.Expressions[0].Images.Normal);
+        Assert.Equal(initial.AssetId, updated.Expressions[0].Images.MouthStandard);
+    }
+
     private static ManagedAsset CreateAsset(string name) => new()
     {
         AssetId = AssetId.New(),

@@ -86,7 +86,7 @@ flowchart LR
 | Persistence | `application.json`、`profile.json`、初回下書きの読み書きとスキーマ移行 |
 | Assets | 画像の検証、管理領域へのコピー、相対参照、不要コピーの後片付け |
 | Legacy | v2.31の`settings.db`を読み取り専用で解析し、新版モデルへ変換 |
-| Audio | 既定／固定マイク、PC全体音声、将来の指定アプリ音声を取得 |
+| Audio | 既定／固定マイク、PC全体音声、Windows音声セッション単位の指定アプリ音量を取得 |
 | Rendering | Direct3D 11で背景とキャラクターを描画し、OBS向けアルファを保持 |
 | Update | GitHub Releasesの確認、利用者操作によるダウンロードとVelopack適用 |
 | Platform | ウィンドウ制御、タスクトレイ、グローバルホットキー、Windows通知 |

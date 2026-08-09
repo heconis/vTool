@@ -220,7 +220,7 @@ public sealed record DisplaySettings
 {
     public BackgroundMode BackgroundMode { get; init; } = BackgroundMode.Solid;
 
-    public string BackgroundColor { get; init; } = "#EAF5FFFF";
+    public string BackgroundColor { get; init; } = "#00FF00FF";
 
     public AvatarPlacement Avatar { get; init; } = new();
 }

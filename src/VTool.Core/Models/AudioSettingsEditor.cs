@@ -5,11 +5,6 @@ public static class AudioSettingsEditor
     public static CharacterProfile SelectMode(CharacterProfile profile, AudioMode mode)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        if (mode == AudioMode.Application)
-        {
-            throw new ArgumentException("Application audio is not available yet.", nameof(mode));
-        }
-
         return profile with { Audio = profile.Audio with { Mode = mode } };
     }
 
@@ -28,6 +23,50 @@ public static class AudioSettingsEditor
         return profile with
         {
             Audio = profile.Audio with { Loopback = CreateEndpoint(device) },
+        };
+    }
+
+    public static CharacterProfile SelectApplication(CharacterProfile profile, ApplicationAudioSource? source)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return profile with
+        {
+            Audio = profile.Audio with
+            {
+                Application = source is null
+                    ? new ApplicationAudioSettings()
+                    : new ApplicationAudioSettings
+                    {
+                        Identity = source.Identity,
+                        DisplayName = source.DisplayName,
+                    },
+            },
+        };
+    }
+
+    public static CharacterProfile SetThresholds(
+        CharacterProfile profile,
+        AudioThresholds thresholds,
+        bool automatic)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(thresholds);
+        if (thresholds.Small is < 0 or > 1
+            || thresholds.Standard < thresholds.Small
+            || thresholds.Standard > 1
+            || thresholds.Large < thresholds.Standard
+            || thresholds.Large > 1)
+        {
+            throw new ArgumentException("Audio thresholds must be ordered values from 0 to 1.", nameof(thresholds));
+        }
+
+        return profile with
+        {
+            Audio = profile.Audio with
+            {
+                AutomaticThreshold = automatic,
+                Thresholds = thresholds,
+            },
         };
     }
 

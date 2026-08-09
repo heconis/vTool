@@ -34,11 +34,46 @@ public sealed class AudioSettingsEditorTests
     }
 
     [Fact]
-    public void SelectMode_RejectsUnverifiedApplicationAudio()
+    public void SelectMode_AllowsApplicationAudio()
     {
         var profile = CharacterProfile.CreateDefault("test", DateTimeOffset.UtcNow);
 
+        var updated = AudioSettingsEditor.SelectMode(profile, AudioMode.Application);
+
+        Assert.Equal(AudioMode.Application, updated.Audio.Mode);
+    }
+
+    [Fact]
+    public void SelectApplication_PersistsIdentityAndDisplayName()
+    {
+        var profile = CharacterProfile.CreateDefault("test", DateTimeOffset.UtcNow);
+        var source = new ApplicationAudioSource("discord", "Discord");
+
+        var updated = AudioSettingsEditor.SelectApplication(profile, source);
+
+        Assert.Equal("discord", updated.Audio.Application.Identity);
+        Assert.Equal("Discord", updated.Audio.Application.DisplayName);
+    }
+
+    [Fact]
+    public void SetThresholds_PersistsOrderedValuesAndMode()
+    {
+        var profile = CharacterProfile.CreateDefault("test", DateTimeOffset.UtcNow);
+        var thresholds = new AudioThresholds { Small = 0.1, Standard = 0.4, Large = 0.8 };
+
+        var updated = AudioSettingsEditor.SetThresholds(profile, thresholds, automatic: false);
+
+        Assert.Equal(thresholds, updated.Audio.Thresholds);
+        Assert.False(updated.Audio.AutomaticThreshold);
+    }
+
+    [Fact]
+    public void SetThresholds_RejectsUnorderedValues()
+    {
+        var profile = CharacterProfile.CreateDefault("test", DateTimeOffset.UtcNow);
+        var thresholds = new AudioThresholds { Small = 0.6, Standard = 0.4, Large = 0.8 };
+
         Assert.Throws<ArgumentException>(() =>
-            AudioSettingsEditor.SelectMode(profile, AudioMode.Application));
+            AudioSettingsEditor.SetThresholds(profile, thresholds, automatic: false));
     }
 }

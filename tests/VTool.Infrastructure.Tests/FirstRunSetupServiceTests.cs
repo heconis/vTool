@@ -69,6 +69,10 @@ public sealed class FirstRunSetupServiceTests
         draft = await service.MoveToMicrophoneStepAsync(draft);
         var microphone = new AudioInputDevice("stable-endpoint-id", "Test Microphone", IsSystemDefault: false);
         draft = await service.SelectMicrophoneAsync(draft, microphone);
+        draft = await service.UpdateVoiceMotionAsync(
+            draft,
+            brightnessEnabled: false,
+            jumpEnabled: true);
 
         var completion = await service.CompleteAsync(
             draft,
@@ -87,6 +91,11 @@ public sealed class FirstRunSetupServiceTests
         Assert.Equal(RepositoryLoadSource.Primary, profile.Source);
         Assert.Equal(AudioEndpointSelection.Specific, profile.Value.Audio.Microphone.Selection);
         Assert.Equal("stable-endpoint-id", profile.Value.Audio.Microphone.EndpointId);
+        Assert.False(profile.Value.Motion.BrightnessEnabled);
+        Assert.True(profile.Value.Motion.JumpEnabled);
+        Assert.Equal(
+            profile.Value.Expressions[0].Images.Normal,
+            profile.Value.Expressions[0].Images.MouthStandard);
         Assert.True(File.Exists(completion.NormalImagePath));
         Assert.False(Directory.Exists(paths.FirstRunDraftDirectory));
         Assert.Equal(originalSource, await File.ReadAllBytesAsync(source));

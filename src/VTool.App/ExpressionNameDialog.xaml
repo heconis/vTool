@@ -1,6 +1,7 @@
 <Window x:Class="VTool.App.ExpressionNameDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="pack://application:,,,/Assets/vtool.ico"
         Width="420" Height="210" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
         Background="#F7FAFC" ShowInTaskbar="False">
     <Grid Margin="24">

@@ -14,6 +14,7 @@ public sealed class ModelValidatorTests
 
         ApplicationSettingsValidator.Validate(settings);
         CharacterProfileValidator.Validate(profile);
+        Assert.Equal("#00FF00FF", profile.Display.BackgroundColor);
     }
 
     [Fact]

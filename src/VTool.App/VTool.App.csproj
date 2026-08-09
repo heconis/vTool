@@ -7,6 +7,7 @@
     <RootNamespace>VTool.App</RootNamespace>
     <StartupObject>VTool.App.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\vtool.ico</ApplicationIcon>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -26,6 +27,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Resource Include="Assets\vtool-icon.png" />
+    <Resource Include="Assets\vtool.ico" />
     <Content Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\PRIVACY.md" Link="PRIVACY.txt" CopyToOutputDirectory="PreserveNewest" />

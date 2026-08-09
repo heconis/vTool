@@ -284,7 +284,7 @@ public sealed class LegacyMigrationService
         IReadOnlyDictionary<string, string> settings,
         ICollection<string> replacements)
     {
-        var color = "#EAF5FFFF";
+        var color = "#00FF00FF";
         if (settings.TryGetValue("background_color", out var encodedColor))
         {
             var values = encodedColor.Split(',', StringSplitOptions.TrimEntries);
