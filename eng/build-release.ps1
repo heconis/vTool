@@ -77,6 +77,10 @@ try {
             "$hash  $($_.Name)"
         }
     [System.IO.File]::WriteAllLines($checksumPath, $checksumLines, [System.Text.UTF8Encoding]::new($false))
+
+    & (Join-Path $PSScriptRoot 'verify-release.ps1') `
+        -Version $Version `
+        -ReleaseDirectory $releaseDirectory
 }
 finally {
     Pop-Location

@@ -44,6 +44,10 @@ jobs:
           -Version '${{ inputs.version }}'
           -ReleaseNotesPath '${{ inputs.release_notes }}'
 
+      - name: Check dependencies for known vulnerabilities
+        shell: pwsh
+        run: ./eng/verify-dependencies.ps1
+
       - name: Upload release files for inspection
         uses: actions/upload-artifact@v6
         with:
@@ -56,8 +60,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v${{ inputs.version }}"
-          gh release create $tag artifacts/product-release/Releases/* `
-            --draft `
-            --title "vTool v${{ inputs.version }}" `
-            --notes "Unsigned draft build. Review and code-sign before publishing as a stable release."
+          $version = '${{ inputs.version }}'
+          $tag = "v$version"
+          $notes = @'
+          > [!WARNING]
+          > このベータ版は未署名です。Windows 11でSmartScreenが表示される場合があります。
+
+          対応OS: Windows 11 64-bit
+
+          SHA-256は添付の`SHA256SUMS.txt`で確認できます。
+          '@
+          if (-not [string]::IsNullOrWhiteSpace('${{ inputs.release_notes }}')) {
+            $notes += "`n`n" + (Get-Content -LiteralPath '${{ inputs.release_notes }}' -Raw -Encoding utf8)
+          }
+
+          $releaseFiles = Get-ChildItem -LiteralPath artifacts/product-release/Releases -File |
+            Select-Object -ExpandProperty FullName
+          $releaseArguments = @(
+            '--draft',
+            '--title', "vTool v$version",
+            '--notes', $notes
+          )
+          if ($version.Contains('-')) {
+            $releaseArguments += '--prerelease'
+          }
+
+          gh release create $tag @releaseFiles @releaseArguments

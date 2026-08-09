@@ -83,7 +83,16 @@ public sealed class VelopackApplicationUpdateService : IApplicationUpdateService
     }
 
     private void EnsureManager() => _manager ??= new UpdateManager(
-        new GithubSource(RepositoryUrl, null, false));
+        new GithubSource(
+            RepositoryUrl,
+            null,
+            IncludePrereleaseUpdates(GetAssemblyVersion())));
+
+    internal static bool IncludePrereleaseUpdates(string currentVersion)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(currentVersion);
+        return currentVersion.Contains('-', StringComparison.Ordinal);
+    }
 
     private static string GetAssemblyVersion()
     {
