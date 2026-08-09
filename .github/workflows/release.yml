@@ -74,12 +74,21 @@ jobs:
             $notes += "`n`n" + (Get-Content -LiteralPath '${{ inputs.release_notes }}' -Raw -Encoding utf8)
           }
 
+          # Passing Japanese text directly through --notes on a Windows runner can
+          # replace non-ASCII characters with question marks. Write UTF-8 without
+          # a BOM and let gh read the body from a file instead.
+          $notesPath = Join-Path $env:RUNNER_TEMP 'vtool-release-notes.md'
+          [System.IO.File]::WriteAllText(
+            $notesPath,
+            $notes,
+            [System.Text.UTF8Encoding]::new($false))
+
           $releaseFiles = Get-ChildItem -LiteralPath artifacts/product-release/Releases -File |
             Select-Object -ExpandProperty FullName
           $releaseArguments = @(
             '--draft',
             '--title', "vTool v$version",
-            '--notes', $notes
+            '--notes-file', $notesPath
           )
           if ($version.Contains('-')) {
             $releaseArguments += '--prerelease'
