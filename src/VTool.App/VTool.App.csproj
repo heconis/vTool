@@ -4,6 +4,13 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>vTool</AssemblyName>
+    <Product>vTool</Product>
+    <AssemblyTitle>vTool</AssemblyTitle>
+    <Authors>heconis</Authors>
+    <Company>heconis</Company>
+    <Description>音声に反応してPNGキャラクターを表示するWindows向け配信支援アプリ</Description>
+    <Copyright>Copyright (c) 2026 heconis</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>VTool.App</RootNamespace>
     <StartupObject>VTool.App.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>

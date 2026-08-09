@@ -1,6 +1,6 @@
 # vTool 設計ドキュメント
 
-最終更新: 2026-08-08
+最終更新: 2026-08-09
 
 このディレクトリは、vTool の刷新に関する要件、現行仕様、設計上の意思決定を管理する。
 実装より先に「何を作るか」と「なぜそうするか」を合意し、開発中の判断のぶれを防ぐことを目的とする。
@@ -27,6 +27,7 @@
 | [development/implementation-plan.md](development/implementation-plan.md) | 実装順序、品質条件、次のPRの範囲 | Accepted |
 | [development/release-process.md](development/release-process.md) | インストーラー、更新、未署名ベータ、署名後の公開手順 | Implemented |
 | [development/beta-test-plan.md](development/beta-test-plan.md) | Windows 11実機テスト、公開阻止条件、ベータ公開判定 | Completed |
+| [development/signpath-application.md](development/signpath-application.md) | SignPath Foundation申請要件、説明文、承認後の作業 | Ready |
 | [decisions/0001-product-direction.md](decisions/0001-product-direction.md) | 初期の製品方針と確定事項 | Accepted |
 | [decisions/0002-expression-and-audio-input.md](decisions/0002-expression-and-audio-input.md) | 表情数とPC音入力の方針 | Accepted |
 | [decisions/0003-settings-entry.md](decisions/0003-settings-entry.md) | 設定画面を開く方法 | Accepted |
