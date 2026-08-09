@@ -25,10 +25,13 @@ public partial class App : Application
     private TaskTrayService? _taskTrayService;
     private string? _alphaDiagnosticsPath;
     private IApplicationUpdateService? _updateService;
+    private bool _openSettingsOnStartup;
+    private MainWindow? _restartSetupWindow;
 
     private async void OnStartup(object sender, StartupEventArgs e)
     {
         _alphaDiagnosticsPath = GetOptionValue(e.Args, "--alpha-diagnostics");
+        _openSettingsOnStartup = e.Args.Contains("--open-settings", StringComparer.Ordinal);
         _singleInstance = SingleInstanceGuard.TryAcquire("Local\\heconis.vTool.v3");
         if (_singleInstance is null)
         {
@@ -43,7 +46,7 @@ public partial class App : Application
 
         try
         {
-            _paths = new AppDataPaths();
+            _paths = new AppDataPaths(GetOptionValue(e.Args, "--data-root"));
             _paths.EnsureCreated();
             _logger = new RollingFileLogger(_paths.LogsPath);
             RegisterExceptionLogging();
@@ -272,6 +275,8 @@ public partial class App : Application
             _updateService,
             _logger);
         var outputWindow = new CharacterOutputWindow(viewModel, _alphaDiagnosticsPath);
+        outputWindow.RestartFirstRunRequested += async (_, _) =>
+            await ShowFirstRunSetupForExistingOutputAsync(outputWindow).ConfigureAwait(true);
         MainWindow = outputWindow;
         outputWindow.Show();
         if (previousWindow is not null && previousWindow != outputWindow)
@@ -280,6 +285,10 @@ public partial class App : Application
         }
 
         outputWindow.StartAudio();
+        if (_openSettingsOnStartup)
+        {
+            outputWindow.ShowSettings();
+        }
 
         _taskTrayService?.Dispose();
         _taskTrayService = new TaskTrayService(
@@ -293,6 +302,65 @@ public partial class App : Application
 
         _firstRunSetupService?.Dispose();
         _firstRunSetupService = null;
+    }
+
+    private async Task ShowFirstRunSetupForExistingOutputAsync(CharacterOutputWindow outputWindow)
+    {
+        if (_restartSetupWindow is { IsVisible: true })
+        {
+            _restartSetupWindow.Activate();
+            return;
+        }
+
+        if (_paths is null
+            || _applicationSettingsRepository is null
+            || _profileRepository is null
+            || _audioInputMonitor is null
+            || _logger is null)
+        {
+            throw new InvalidOperationException("Application services are not initialized.");
+        }
+
+        var settings = (await _applicationSettingsRepository.LoadAsync().ConfigureAwait(true)).Value;
+        _firstRunSetupService?.Dispose();
+        _firstRunSetupService = new FirstRunSetupService(
+            _paths,
+            _applicationSettingsRepository,
+            _profileRepository,
+            new ManagedImageImporter());
+        var draft = await _firstRunSetupService.LoadDraftAsync().ConfigureAwait(true);
+
+        MainWindow? setupWindow = null;
+        var setupViewModel = new FirstRunSetupViewModel(
+            _firstRunSetupService,
+            _audioInputMonitor,
+            new ImageFilePicker(),
+            _logger,
+            settings,
+            draft,
+            completion =>
+            {
+                setupWindow?.Close();
+                ShowCharacterOutput(
+                    completion.Profile,
+                    completion.ApplicationSettings,
+                    completion.NormalImagePath);
+                return Task.CompletedTask;
+            });
+        setupWindow = new MainWindow(setupViewModel)
+        {
+            Owner = outputWindow,
+            ShowInTaskbar = true,
+        };
+        _restartSetupWindow = setupWindow;
+        setupWindow.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_restartSetupWindow, setupWindow))
+            {
+                _restartSetupWindow = null;
+            }
+        };
+        setupWindow.Show();
     }
 
     private async Task InitializeUpdatesSafelyAsync(CharacterOutputViewModel viewModel)

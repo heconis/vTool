@@ -161,6 +161,8 @@ public sealed class FirstRunSetupService : IDisposable
             NormalImage = imported.NormalImage,
             ImportedLegacyProfile = true,
             Microphone = null,
+            BrightnessEnabled = imported.Profile.Motion.BrightnessEnabled,
+            JumpEnabled = imported.Profile.Motion.JumpEnabled,
             UpdatedAtUtc = _clock().ToUniversalTime(),
         };
         await _draftRepository.SaveAsync(updatedDraft, cancellationToken).ConfigureAwait(false);
@@ -223,6 +225,22 @@ public sealed class FirstRunSetupService : IDisposable
         return updated;
     }
 
+    public async Task<FirstRunDraft> UpdateVoiceMotionAsync(
+        FirstRunDraft current,
+        bool brightnessEnabled,
+        bool jumpEnabled,
+        CancellationToken cancellationToken = default)
+    {
+        var updated = current with
+        {
+            BrightnessEnabled = brightnessEnabled,
+            JumpEnabled = jumpEnabled,
+            UpdatedAtUtc = _clock().ToUniversalTime(),
+        };
+        await _draftRepository.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
+        return updated;
+    }
+
     public string GetDraftImagePath(FirstRunDraft draft)
     {
         ArgumentNullException.ThrowIfNull(draft);
@@ -268,6 +286,11 @@ public sealed class FirstRunSetupService : IDisposable
                 {
                     Microphone = CreateAudioSettings(skipMicrophone ? null : draft.Microphone).Microphone,
                 },
+                Motion = loaded.Value.Motion with
+                {
+                    BrightnessEnabled = draft.BrightnessEnabled,
+                    JumpEnabled = draft.JumpEnabled,
+                },
             };
             profileImagePath = sourceImagePath;
         }
@@ -283,10 +306,19 @@ public sealed class FirstRunSetupService : IDisposable
                 ProfileId = draft.ProfileId,
                 Assets = [image],
                 Audio = CreateAudioSettings(skipMicrophone ? null : draft.Microphone),
+                Motion = new MotionSettings
+                {
+                    BrightnessEnabled = draft.BrightnessEnabled,
+                    JumpEnabled = draft.JumpEnabled,
+                },
             };
             var expression = profile.Expressions[0] with
             {
-                Images = new ExpressionImages { Normal = image.AssetId },
+                Images = new ExpressionImages
+                {
+                    Normal = image.AssetId,
+                    MouthStandard = image.AssetId,
+                },
             };
             profile = profile with { Expressions = [expression] };
         }

@@ -59,8 +59,10 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private string _imageFileName;
     private AudioInputDevice? _selectedMicrophone;
     private AudioInputDevice? _selectedPlaybackDevice;
+    private ApplicationAudioSource? _selectedApplicationAudioSource;
     private int _audioModeIndex;
     private bool _isSwitchingAudio;
+    private bool _isApplicationSourceAvailable;
     private string _voiceStatus = "待機中";
     private bool _suppressMicrophoneSelection;
     private bool _suppressAudioSelection;
@@ -69,6 +71,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private MouthPose _mouthPose;
     private bool _isBlinking;
     private double _breathingOffsetY;
+    private readonly object _calibrationSync = new();
+    private readonly List<double> _calibrationSamples = [];
+    private CancellationTokenSource? _calibrationCancellation;
+    private int _calibrationPhase;
+    private bool _isCalibratingThresholds;
+    private string _thresholdCalibrationStatus = "必要なときだけ自動調整できます";
     private bool _disposed;
     private ApplicationUpdateCheckResult? _lastUpdateCheck;
     private CancellationTokenSource? _updateCancellation;
@@ -103,14 +111,18 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _avatar = profile.Display.Avatar;
         _reducedMotion = profile.Motion.ReducedMotion || !SystemParameters.ClientAreaAnimation;
+        _reactionBrightness = profile.Motion.BrightnessEnabled
+            ? AvatarReactionCalculator.Calculate(0, _reducedMotion).Brightness
+            : 1;
         _characterImage = BitmapLoader.Load(normalImagePath);
         IndexAvailableImages(normalImagePath);
         _imageFileName = FindNormalAsset(profile)?.OriginalFileName ?? Path.GetFileName(normalImagePath);
-        _audioModeIndex = profile.Audio.Mode == AudioMode.Loopback ? 1 : 0;
+        _audioModeIndex = ToAudioModeIndex(profile.Audio.Mode);
         RefreshExpressions();
         RefreshHotkeyBindings();
         UpdateResolvedImage();
         _audioInputMonitor.LevelChanged += OnAudioLevelChanged;
+        _audioInputMonitor.ApplicationAvailabilityChanged += OnApplicationAvailabilityChanged;
         RestorePersistedUpdateState();
     }
 
@@ -188,6 +200,32 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _characterImage, value);
     }
 
+    public BitmapSource? NormalExpressionImage => GetAssignedImage(ExpressionImageRole.Normal);
+
+    public BitmapSource? SpeakingExpressionImage =>
+        GetAssignedImage(ExpressionImageRole.MouthStandard) ?? NormalExpressionImage;
+
+    public bool HasSpeakingExpressionImage => SpeakingExpressionImage is not null;
+
+    public bool AreBasicExpressionImagesShared =>
+        _selectedExpression?.Images.Normal is { } normal
+        && (_selectedExpression.Images.MouthStandard is null
+            || _selectedExpression.Images.MouthStandard == normal);
+
+    public string SpeakingExpressionHelpText => AreBasicExpressionImagesShared
+        ? "口とじと同じ画像を使用中"
+        : "話しているときの基本画像";
+
+    public string SpeakingExpressionButtonText => HasSpeakingExpressionImage ? "変更" : "画像を追加";
+
+    public BitmapSource? EyesClosedIdleExpressionImage => GetAssignedImage(ExpressionImageRole.EyesClosedIdle);
+
+    public BitmapSource? EyesClosedSpeakingExpressionImage => GetAssignedImage(ExpressionImageRole.EyesClosedSpeaking);
+
+    public BitmapSource? MouthSmallExpressionImage => GetAssignedImage(ExpressionImageRole.MouthSmall);
+
+    public BitmapSource? MouthLargeExpressionImage => GetAssignedImage(ExpressionImageRole.MouthLarge);
+
     public string ImageFileName
     {
         get => _imageFileName;
@@ -197,6 +235,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     public ObservableCollection<AudioInputDevice> Microphones { get; } = [];
 
     public ObservableCollection<AudioInputDevice> PlaybackDevices { get; } = [];
+
+    public ObservableCollection<ApplicationAudioSource> ApplicationAudioSources { get; } = [];
 
     public ObservableCollection<CharacterExpression> Expressions { get; } = [];
 
@@ -290,6 +330,20 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
     }
 
+    public ApplicationAudioSource? SelectedApplicationAudioSource
+    {
+        get => _selectedApplicationAudioSource;
+        set
+        {
+            if (!SetProperty(ref _selectedApplicationAudioSource, value) || _suppressAudioSelection)
+            {
+                return;
+            }
+
+            _ = ChangeApplicationAudioSourceAsync(value);
+        }
+    }
+
     public int AudioModeIndex
     {
         get => _audioModeIndex;
@@ -302,9 +356,22 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
             OnPropertyChanged(nameof(IsMicrophoneMode));
             OnPropertyChanged(nameof(IsLoopbackMode));
+            OnPropertyChanged(nameof(IsApplicationMode));
             OnPropertyChanged(nameof(AudioInputHeading));
             OnPropertyChanged(nameof(AudioInputDescription));
-            _ = ChangeAudioModeAsync(value == 1 ? AudioMode.Loopback : AudioMode.Microphone);
+            var mode = value switch
+            {
+                1 => AudioMode.Loopback,
+                2 => AudioMode.Application,
+                _ => AudioMode.Microphone,
+            };
+            if (mode == AudioMode.Application && SelectedApplicationAudioSource is null)
+            {
+                VoiceStatus = "音に反応させるアプリを選んでください";
+                return;
+            }
+
+            _ = ChangeAudioModeAsync(mode);
         }
     }
 
@@ -312,11 +379,17 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public bool IsLoopbackMode => AudioModeIndex == 1;
 
-    public string AudioInputHeading => IsMicrophoneMode ? "マイク" : "PC全体の音";
+    public bool IsApplicationMode => AudioModeIndex == 2;
+
+    public string AudioInputHeading => IsMicrophoneMode
+        ? "マイク"
+        : IsLoopbackMode ? "PC全体の音" : "アプリの音";
 
     public string AudioInputDescription => IsMicrophoneMode
         ? "マイクの声に反応します（推奨）"
-        : "PCで再生される音に反応します";
+        : IsLoopbackMode
+            ? "PCで再生される音に反応します"
+            : "選んだアプリで再生される音に反応します";
 
     public bool IsSwitchingAudio
     {
@@ -336,9 +409,47 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _voiceStatus, value);
     }
 
-    public double PreviewOpacity => _reactionBrightness;
+    public double PreviewDimOpacity => 1d - _reactionBrightness;
 
     public double PreviewOffsetY => _reactionOffsetY + _breathingOffsetY;
+
+    public double SpeechThresholdPercent
+    {
+        get => _profile.Audio.Thresholds.Small * 100;
+        set => SetManualThresholds(small: value / 100, standard: null, large: null);
+    }
+
+    public double StandardThresholdPercent
+    {
+        get => _profile.Audio.Thresholds.Standard * 100;
+        set => SetManualThresholds(small: null, standard: value / 100, large: null);
+    }
+
+    public double LargeThresholdPercent
+    {
+        get => _profile.Audio.Thresholds.Large * 100;
+        set => SetManualThresholds(small: null, standard: null, large: value / 100);
+    }
+
+    public bool HasDetailedMouthThresholds => _selectedExpression is not null
+        && (_selectedExpression.Images.MouthSmall is not null
+            || _selectedExpression.Images.MouthLarge is not null);
+
+    public bool IsCalibratingThresholds
+    {
+        get => _isCalibratingThresholds;
+        private set => SetProperty(ref _isCalibratingThresholds, value);
+    }
+
+    public string ThresholdCalibrationStatus
+    {
+        get => _thresholdCalibrationStatus;
+        private set => SetProperty(ref _thresholdCalibrationStatus, value);
+    }
+
+    public string ThresholdModeText => _profile.Audio.AutomaticThreshold
+        ? "自動調整した値を使用中"
+        : "手動で設定した値を使用中";
 
     public bool IsSaving
     {
@@ -419,8 +530,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             }
 
             _profile = _profile with { Motion = _profile.Motion with { BrightnessEnabled = value } };
+            _reactionBrightness = value
+                ? AvatarReactionCalculator.Calculate(AudioLevel, _reducedMotion).Brightness
+                : 1;
             MarkProfileChanged();
             OnPropertyChanged();
+            OnPropertyChanged(nameof(PreviewDimOpacity));
             _ = SaveProfileCoreAsync(CancellationToken.None);
         }
     }
@@ -549,8 +664,18 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         {
             var microphones = _audioInputMonitor.GetActiveCaptureDevices();
             var playbackDevices = _audioInputMonitor.GetActiveRenderDevices();
+            var applicationSources = _audioInputMonitor.GetActiveApplicationAudioSources().ToList();
             var selectedMicrophone = ResolveSelectedEndpoint(microphones, _profile.Audio.Microphone);
             var selectedPlayback = ResolveSelectedEndpoint(playbackDevices, _profile.Audio.Loopback);
+            var selectedApplication = ResolveSelectedApplication(applicationSources, _profile.Audio.Application);
+            if (selectedApplication is not null
+                && applicationSources.All(source => !string.Equals(
+                    source.Identity,
+                    selectedApplication.Identity,
+                    StringComparison.OrdinalIgnoreCase)))
+            {
+                applicationSources.Insert(0, selectedApplication);
+            }
             _suppressMicrophoneSelection = true;
             _suppressAudioSelection = true;
             Microphones.Clear();
@@ -565,15 +690,24 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 PlaybackDevices.Add(device);
             }
 
+            ApplicationAudioSources.Clear();
+            foreach (var source in applicationSources)
+            {
+                ApplicationAudioSources.Add(source);
+            }
+
             SelectedMicrophone = selectedMicrophone;
             SelectedPlaybackDevice = selectedPlayback;
-            AudioModeIndex = _profile.Audio.Mode == AudioMode.Loopback ? 1 : 0;
+            SelectedApplicationAudioSource = selectedApplication;
+            AudioModeIndex = ToAudioModeIndex(_profile.Audio.Mode);
             _suppressMicrophoneSelection = false;
             _suppressAudioSelection = false;
             OperationError = IsMicrophoneMode && microphones.Count == 0
                 ? "利用できるマイクが見つかりません。"
                 : IsLoopbackMode && playbackDevices.Count == 0
                     ? "利用できる再生デバイスが見つかりません。"
+                    : IsApplicationMode && applicationSources.Count == 0
+                        ? "音声を再生しているアプリが見つかりません。"
                     : null;
         }
         catch (Exception exception)
@@ -582,6 +716,82 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             _suppressAudioSelection = false;
             OperationError = "音声デバイスを確認できませんでした。Windowsの設定を確認してください。";
             _logger.Error("settings.audioEnumerationFailed", "Could not enumerate audio devices.", exception);
+        }
+    }
+
+    public async Task CalibrateThresholdsAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsCalibratingThresholds)
+        {
+            return;
+        }
+
+        _calibrationCancellation?.Cancel();
+        _calibrationCancellation?.Dispose();
+        _calibrationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = _calibrationCancellation.Token;
+        IsCalibratingThresholds = true;
+        try
+        {
+            lock (_calibrationSync)
+            {
+                _calibrationSamples.Clear();
+                _calibrationPhase = 1;
+            }
+
+            ThresholdCalibrationStatus = IsMicrophoneMode
+                ? "2秒間、話さずにお待ちください…"
+                : "2秒間、対象の音を止めてお待ちください…";
+            await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(true);
+            double[] ambient;
+            lock (_calibrationSync)
+            {
+                ambient = _calibrationSamples.ToArray();
+                _calibrationSamples.Clear();
+                _calibrationPhase = 2;
+            }
+
+            ThresholdCalibrationStatus = IsMicrophoneMode
+                ? "4秒間、普段どおりに話してください…"
+                : "4秒間、対象の音を普段どおり再生してください…";
+            await Task.Delay(TimeSpan.FromSeconds(4), token).ConfigureAwait(true);
+            double[] voice;
+            lock (_calibrationSync)
+            {
+                voice = _calibrationSamples.ToArray();
+                _calibrationPhase = 0;
+            }
+
+            if (!AudioThresholdCalibration.TryCalculate(ambient, voice, out var thresholds))
+            {
+                ThresholdCalibrationStatus = IsMicrophoneMode
+                    ? "声を十分に検出できませんでした。もう一度お試しください"
+                    : "対象の音を十分に検出できませんでした。もう一度お試しください";
+                return;
+            }
+
+            _profile = AudioSettingsEditor.SetThresholds(
+                _profile,
+                thresholds,
+                automatic: true);
+            MarkProfileChanged();
+            NotifyThresholdsChanged();
+            await SaveProfileCoreAsync(token).ConfigureAwait(true);
+            ThresholdCalibrationStatus = "自動調整が完了しました";
+        }
+        catch (OperationCanceledException)
+        {
+            ThresholdCalibrationStatus = "自動調整を中止しました";
+        }
+        finally
+        {
+            lock (_calibrationSync)
+            {
+                _calibrationPhase = 0;
+                _calibrationSamples.Clear();
+            }
+
+            IsCalibratingThresholds = false;
         }
     }
 
@@ -1001,9 +1211,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        _calibrationCancellation?.Cancel();
+        _calibrationCancellation?.Dispose();
         _updateCancellation?.Cancel();
         _updateCancellation?.Dispose();
         _audioInputMonitor.LevelChanged -= OnAudioLevelChanged;
+        _audioInputMonitor.ApplicationAvailabilityChanged -= OnApplicationAvailabilityChanged;
         _audioInputMonitor.Stop();
     }
 
@@ -1099,6 +1312,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private void OnAudioLevelChanged(object? sender, double level)
     {
+        RecordCalibrationSample(level);
         _ = Application.Current.Dispatcher.BeginInvoke(() =>
         {
             if (_disposed)
@@ -1113,9 +1327,18 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             _reactionOffsetY = motion.JumpEnabled ? reaction.OffsetY : 0;
             if (!IsSwitchingAudio)
             {
-                VoiceStatus = _profile.Audio.Mode == AudioMode.Loopback
-                    ? reaction.VoiceDetected ? "音を検出しました" : "PCで音を再生して確認してください"
-                    : reaction.VoiceDetected ? "声を検出しました" : "待機中";
+                VoiceStatus = _profile.Audio.Mode switch
+                {
+                    AudioMode.Loopback => reaction.VoiceDetected
+                        ? "音を検出しました"
+                        : "PCで音を再生して確認してください",
+                    AudioMode.Application when !_isApplicationSourceAvailable =>
+                        $"{SelectedApplicationDisplayName}が終了しています",
+                    AudioMode.Application => reaction.VoiceDetected
+                            ? $"{SelectedApplicationDisplayName}の音を検出しました"
+                            : $"{SelectedApplicationDisplayName}で音を再生して確認してください",
+                    _ => reaction.VoiceDetected ? "声を検出しました" : "待機中",
+                };
             }
             var pose = VoicePoseClassifier.Classify(AudioLevel, _profile.Audio.Thresholds, _mouthPose);
             if (_mouthPose != pose)
@@ -1124,10 +1347,31 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(CurrentMouthText));
                 UpdateResolvedImage();
             }
-            OnPropertyChanged(nameof(PreviewOpacity));
+            OnPropertyChanged(nameof(PreviewDimOpacity));
             OnPropertyChanged(nameof(PreviewOffsetY));
         });
     }
+
+    private void OnApplicationAvailabilityChanged(object? sender, bool isAvailable)
+    {
+        _ = Application.Current.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed || _profile.Audio.Mode != AudioMode.Application || IsSwitchingAudio)
+            {
+                return;
+            }
+
+            _isApplicationSourceAvailable = isAvailable;
+            VoiceStatus = isAvailable
+                ? $"{SelectedApplicationDisplayName}で音を再生して確認してください"
+                : $"{SelectedApplicationDisplayName}が終了しています";
+        });
+    }
+
+    private string SelectedApplicationDisplayName =>
+        _profile.Audio.Application.DisplayName
+        ?? _profile.Audio.Application.Identity
+        ?? "選んだアプリ";
 
     private void MarkProfileChanged()
     {
@@ -1163,14 +1407,32 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         await SaveInactiveAudioSelectionAsync(updated).ConfigureAwait(true);
     }
 
+    private async Task ChangeApplicationAudioSourceAsync(ApplicationAudioSource? source)
+    {
+        var updated = AudioSettingsEditor.SelectApplication(_profile, source);
+        if (AudioModeIndex == 2 && source is not null)
+        {
+            updated = AudioSettingsEditor.SelectMode(updated, AudioMode.Application);
+            await SwitchAndSaveAudioAsync(
+                updated,
+                "このアプリの音を取得できません。アプリで音声を再生してから再検出してください。").ConfigureAwait(true);
+            return;
+        }
+
+        await SaveInactiveAudioSelectionAsync(updated).ConfigureAwait(true);
+    }
+
     private async Task ChangeAudioModeAsync(AudioMode mode)
     {
         var updated = AudioSettingsEditor.SelectMode(_profile, mode);
         await SwitchAndSaveAudioAsync(
             updated,
-            mode == AudioMode.Microphone
-                ? "マイク入力へ切り替えられませんでした。入力元を確認してください。"
-                : "PC全体の音へ切り替えられませんでした。入力元を確認してください。").ConfigureAwait(true);
+            mode switch
+            {
+                AudioMode.Microphone => "マイク入力へ切り替えられませんでした。入力元を確認してください。",
+                AudioMode.Loopback => "PC全体の音へ切り替えられませんでした。入力元を確認してください。",
+                _ => "アプリの音へ切り替えられませんでした。対象アプリを確認してください。",
+            }).ConfigureAwait(true);
     }
 
     private async Task SaveInactiveAudioSelectionAsync(CharacterProfile updated)
@@ -1204,9 +1466,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            VoiceStatus = updated.Audio.Mode == AudioMode.Loopback
-                ? "PCで音を再生して確認してください"
-                : "待機中";
+            VoiceStatus = updated.Audio.Mode switch
+            {
+                AudioMode.Loopback => "PCで音を再生して確認してください",
+                AudioMode.Application => "選んだアプリで音を再生して確認してください",
+                _ => "待機中",
+            };
         }
         catch (Exception exception)
         {
@@ -1224,6 +1489,18 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private void StartConfiguredAudio(CharacterProfile profile)
     {
         var mode = profile.Audio.Mode;
+        if (mode == AudioMode.Application)
+        {
+            if (string.IsNullOrWhiteSpace(profile.Audio.Application.Identity))
+            {
+                throw new InvalidOperationException("No application audio source is selected.");
+            }
+
+            _isApplicationSourceAvailable = false;
+            _audioInputMonitor.StartApplication(profile.Audio.Application.Identity);
+            return;
+        }
+
         var settings = mode switch
         {
             AudioMode.Microphone => profile.Audio.Microphone,
@@ -1276,11 +1553,15 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _suppressAudioSelection = true;
         SelectedMicrophone = ResolveSelectedEndpoint(Microphones, _profile.Audio.Microphone);
         SelectedPlaybackDevice = ResolveSelectedEndpoint(PlaybackDevices, _profile.Audio.Loopback);
-        AudioModeIndex = _profile.Audio.Mode == AudioMode.Loopback ? 1 : 0;
+        SelectedApplicationAudioSource = ResolveSelectedApplication(
+            ApplicationAudioSources,
+            _profile.Audio.Application);
+        AudioModeIndex = ToAudioModeIndex(_profile.Audio.Mode);
         _suppressMicrophoneSelection = false;
         _suppressAudioSelection = false;
         OnPropertyChanged(nameof(IsMicrophoneMode));
         OnPropertyChanged(nameof(IsLoopbackMode));
+        OnPropertyChanged(nameof(IsApplicationMode));
         OnPropertyChanged(nameof(AudioInputHeading));
         OnPropertyChanged(nameof(AudioInputDescription));
     }
@@ -1550,6 +1831,17 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedExpressionHotkeyText));
         OnPropertyChanged(nameof(NormalImageName));
         OnPropertyChanged(nameof(MouthStandardImageName));
+        OnPropertyChanged(nameof(NormalExpressionImage));
+        OnPropertyChanged(nameof(SpeakingExpressionImage));
+        OnPropertyChanged(nameof(HasSpeakingExpressionImage));
+        OnPropertyChanged(nameof(AreBasicExpressionImagesShared));
+        OnPropertyChanged(nameof(SpeakingExpressionHelpText));
+        OnPropertyChanged(nameof(SpeakingExpressionButtonText));
+        OnPropertyChanged(nameof(EyesClosedIdleExpressionImage));
+        OnPropertyChanged(nameof(EyesClosedSpeakingExpressionImage));
+        OnPropertyChanged(nameof(MouthSmallExpressionImage));
+        OnPropertyChanged(nameof(MouthLargeExpressionImage));
+        OnPropertyChanged(nameof(HasDetailedMouthThresholds));
         OnPropertyChanged(nameof(EyesClosedIdleImageName));
         OnPropertyChanged(nameof(MouthSmallImageName));
         OnPropertyChanged(nameof(MouthLargeImageName));
@@ -1572,6 +1864,64 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         return assetId is { } id
             ? _profile.Assets.FirstOrDefault(item => item.AssetId == id)?.OriginalFileName ?? "読み込めません"
             : role == ExpressionImageRole.Normal ? "未設定（基準表情で表示）" : "未設定（自動で補います）";
+    }
+
+    private void RecordCalibrationSample(double level)
+    {
+        lock (_calibrationSync)
+        {
+            if (_calibrationPhase == 0)
+            {
+                return;
+            }
+
+            _calibrationSamples.Add(Math.Clamp(double.IsFinite(level) ? level / 0.20 : 0, 0, 1));
+        }
+    }
+
+    private void SetManualThresholds(double? small, double? standard, double? large)
+    {
+        var current = _profile.Audio.Thresholds;
+        var nextSmall = Math.Clamp(small ?? current.Small, 0.01, Math.Max(0.01, current.Standard - 0.01));
+        var nextStandard = Math.Clamp(
+            standard ?? current.Standard,
+            nextSmall + 0.01,
+            Math.Max(nextSmall + 0.01, current.Large - 0.01));
+        var nextLarge = Math.Clamp(large ?? current.Large, nextStandard + 0.01, 1);
+        var next = new AudioThresholds
+        {
+            Small = nextSmall,
+            Standard = nextStandard,
+            Large = nextLarge,
+        };
+        if (next == current && !_profile.Audio.AutomaticThreshold)
+        {
+            return;
+        }
+
+        _profile = AudioSettingsEditor.SetThresholds(_profile, next, automatic: false);
+        MarkProfileChanged();
+        NotifyThresholdsChanged();
+        _ = SaveProfileCoreAsync(CancellationToken.None);
+    }
+
+    private void NotifyThresholdsChanged()
+    {
+        OnPropertyChanged(nameof(SpeechThresholdPercent));
+        OnPropertyChanged(nameof(StandardThresholdPercent));
+        OnPropertyChanged(nameof(LargeThresholdPercent));
+        OnPropertyChanged(nameof(ThresholdModeText));
+    }
+
+    private BitmapSource? GetAssignedImage(ExpressionImageRole role)
+    {
+        if (_selectedExpression is null
+            || GetAssignedAssetId(_selectedExpression.Images, role) is not { } assetId)
+        {
+            return null;
+        }
+
+        return TryGetAvailableImage(assetId, out var image) ? image : null;
     }
 
     private void UpdateResolvedImage()
@@ -1713,6 +2063,31 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 ?? devices.FirstOrDefault(),
             _ => null,
         };
+
+    private static ApplicationAudioSource? ResolveSelectedApplication(
+        IReadOnlyList<ApplicationAudioSource> sources,
+        ApplicationAudioSettings settings)
+    {
+        if (string.IsNullOrWhiteSpace(settings.Identity))
+        {
+            return null;
+        }
+
+        return sources.FirstOrDefault(source => string.Equals(
+                   source.Identity,
+                   settings.Identity,
+                   StringComparison.OrdinalIgnoreCase))
+            ?? new ApplicationAudioSource(
+                settings.Identity,
+                string.IsNullOrWhiteSpace(settings.DisplayName) ? settings.Identity : settings.DisplayName);
+    }
+
+    private static int ToAudioModeIndex(AudioMode mode) => mode switch
+    {
+        AudioMode.Loopback => 1,
+        AudioMode.Application => 2,
+        _ => 0,
+    };
 
     private static ManagedAsset? FindNormalAsset(CharacterProfile profile)
     {

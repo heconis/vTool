@@ -13,6 +13,8 @@ namespace VTool.App;
 
 public partial class CharacterOutputWindow : Window
 {
+    public event EventHandler? RestartFirstRunRequested;
+
     private readonly CharacterOutputViewModel _viewModel;
     private readonly string? _alphaDiagnosticsPath;
     private readonly DispatcherTimer _avatarSaveTimer;
@@ -219,7 +221,7 @@ public partial class CharacterOutputWindow : Window
     {
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(_viewModel) { Owner = this };
+            _settingsWindow = new SettingsWindow(_viewModel, this);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 
@@ -239,6 +241,8 @@ public partial class CharacterOutputWindow : Window
             _settingsWindow.ShowSection(section.Value);
         }
     }
+
+    public void RequestFirstRunRestart() => RestartFirstRunRequested?.Invoke(this, EventArgs.Empty);
 
     private void OnWindowPlacementChanged(object? sender, EventArgs e)
     {

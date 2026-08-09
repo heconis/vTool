@@ -122,7 +122,15 @@ public static class ExpressionEditor
             }
 
             found = true;
-            return item with { Images = SetImage(item.Images, role, asset.AssetId) };
+            var images = item.Images;
+            if (role == ExpressionImageRole.Normal
+                && images.MouthStandard is null
+                && images.Normal is not null)
+            {
+                images = images with { MouthStandard = images.Normal };
+            }
+
+            return item with { Images = SetImage(images, role, asset.AssetId) };
         }).ToArray();
         if (!found)
         {

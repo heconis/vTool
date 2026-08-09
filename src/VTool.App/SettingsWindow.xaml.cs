@@ -11,12 +11,14 @@ namespace VTool.App;
 public partial class SettingsWindow : Window
 {
     private readonly CharacterOutputViewModel _viewModel;
+    private readonly CharacterOutputWindow _outputWindow;
     private readonly IImageFilePicker _imageFilePicker = new ImageFilePicker();
     private string? _listeningHotkeyTarget;
 
-    public SettingsWindow(CharacterOutputViewModel viewModel)
+    public SettingsWindow(CharacterOutputViewModel viewModel, CharacterOutputWindow outputWindow)
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+        _outputWindow = outputWindow ?? throw new ArgumentNullException(nameof(outputWindow));
         InitializeComponent();
         DataContext = viewModel;
         Loaded += OnLoaded;
@@ -80,17 +82,67 @@ public partial class SettingsWindow : Window
         AboutPanel.Visibility = section == SettingsSection.About ? Visibility.Visible : Visibility.Collapsed;
         LivePreviewPanel.Visibility = section == SettingsSection.About ? Visibility.Collapsed : Visibility.Visible;
         AboutBrandPanel.Visibility = section == SettingsSection.About ? Visibility.Visible : Visibility.Collapsed;
-        EasyNavigation.FontWeight = section == SettingsSection.Easy ? FontWeights.SemiBold : FontWeights.Normal;
-        ExpressionsNavigation.FontWeight = section == SettingsSection.Expressions ? FontWeights.SemiBold : FontWeights.Normal;
-        BackgroundNavigation.FontWeight = section == SettingsSection.BackgroundDisplay
-            ? FontWeights.SemiBold
-            : FontWeights.Normal;
-        AdvancedNavigation.FontWeight = section == SettingsSection.Advanced
-            ? FontWeights.SemiBold
-            : FontWeights.Normal;
-        AboutNavigation.FontWeight = section == SettingsSection.About
-            ? FontWeights.SemiBold
-            : FontWeights.Normal;
+        SetNavigationState(EasyNavigation, section == SettingsSection.Easy);
+        SetNavigationState(ExpressionsNavigation, section == SettingsSection.Expressions);
+        SetNavigationState(BackgroundNavigation, section == SettingsSection.BackgroundDisplay);
+        SetNavigationState(AdvancedNavigation, section == SettingsSection.Advanced);
+        SetNavigationState(AboutNavigation, section == SettingsSection.About);
+    }
+
+    private static void SetNavigationState(System.Windows.Controls.Button button, bool selected)
+    {
+        button.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        button.Background = selected
+            ? new SolidColorBrush(Color.FromRgb(229, 241, 251))
+            : Brushes.Transparent;
+        button.Foreground = selected
+            ? new SolidColorBrush(Color.FromRgb(8, 127, 209))
+            : new SolidColorBrush(Color.FromRgb(32, 37, 42));
+    }
+
+    private void OnObsHelpClick(object sender, RoutedEventArgs e) => MessageBox.Show(
+        "OBSで［ソース］の＋を押し、［ゲームキャプチャ］または［ウィンドウキャプチャ］から「vTool - キャラクター」を選びます。\n\n背景を透過する場合はゲームキャプチャの［透過を許可］を有効にしてください。",
+        "vTool - OBSへの追加方法",
+        MessageBoxButton.OK,
+        MessageBoxImage.Information);
+
+    private void OnRestartSetupClick(object sender, RoutedEventArgs e)
+    {
+        var result = MessageBox.Show(
+            "画像とマイクを、初回セットアップと同じ手順で設定し直します。\n\n現在の設定は残り、セットアップを完了したときに新しい設定へ切り替わります。",
+            "vTool - 初回セットアップをやり直す",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Information,
+            MessageBoxResult.Cancel);
+        if (result != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        Close();
+        _outputWindow.RequestFirstRunRestart();
+    }
+
+    private void OnExpressionMenuClick(object sender, RoutedEventArgs e)
+    {
+        var menu = new System.Windows.Controls.ContextMenu();
+        menu.Items.Add(CreateExpressionMenuItem("名前を変更", OnRenameExpressionClick));
+        menu.Items.Add(CreateExpressionMenuItem("前へ移動", OnMoveExpressionUpClick));
+        menu.Items.Add(CreateExpressionMenuItem("後ろへ移動", OnMoveExpressionDownClick));
+        var deleteItem = CreateExpressionMenuItem("削除", OnDeleteExpressionClick);
+        deleteItem.IsEnabled = _viewModel.CanDeleteExpression;
+        menu.Items.Add(deleteItem);
+        menu.PlacementTarget = sender as UIElement;
+        menu.IsOpen = true;
+    }
+
+    private static System.Windows.Controls.MenuItem CreateExpressionMenuItem(
+        string header,
+        RoutedEventHandler handler)
+    {
+        var item = new System.Windows.Controls.MenuItem { Header = header };
+        item.Click += handler;
+        return item;
     }
 
     private async void OnCheckForUpdatesClick(object sender, RoutedEventArgs e) =>
@@ -223,6 +275,9 @@ public partial class SettingsWindow : Window
 
     private void OnRefreshAudioInputsClick(object sender, RoutedEventArgs e) => _viewModel.RefreshAudioInputs();
 
+    private async void OnCalibrateThresholdsClick(object sender, RoutedEventArgs e) =>
+        await _viewModel.CalibrateThresholdsAsync().ConfigureAwait(true);
+
     private void OnHotkeyActionClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: HotkeyBindingItem item })
@@ -239,7 +294,7 @@ public partial class SettingsWindow : Window
         CancelHotkeyCapture();
         _listeningHotkeyTarget = item.TargetId;
         _viewModel.SetHotkeyListening(item.TargetId, true);
-        (Owner as CharacterOutputWindow)?.SuspendHotkeysForCapture();
+        _outputWindow.SuspendHotkeysForCapture();
         Activate();
         Focus();
     }
@@ -343,7 +398,7 @@ public partial class SettingsWindow : Window
             _viewModel.SetHotkeyListening(targetId, false);
         }
 
-        (Owner as CharacterOutputWindow)?.ResumeHotkeysAfterCapture();
+        _outputWindow.ResumeHotkeysAfterCapture();
     }
 
     private static IReadOnlyList<HotkeyModifier> GetPressedModifiers()
@@ -389,11 +444,8 @@ public partial class SettingsWindow : Window
 
     private void OnShowOutputClick(object sender, RoutedEventArgs e)
     {
-        if (Owner is not null)
-        {
-            Owner.Show();
-            Owner.Activate();
-        }
+        _outputWindow.Show();
+        _outputWindow.Activate();
     }
 
     private void OnResetPlacementClick(object sender, RoutedEventArgs e) => _viewModel.ResetAvatarPlacement();
@@ -421,7 +473,7 @@ public partial class SettingsWindow : Window
     }
 
     private void UpdatePreviewBackground() => PreviewBorder.Background = new SolidColorBrush(
-        _viewModel.IsTransparentBackground ? Color.FromRgb(221, 227, 232) : ParseMediaColor(_viewModel.BackgroundColor));
+        _viewModel.IsTransparentBackground ? Color.FromRgb(238, 248, 254) : ParseMediaColor(_viewModel.BackgroundColor));
 
     private static bool TryGetDroppedImage(IDataObject data, out string? path)
     {

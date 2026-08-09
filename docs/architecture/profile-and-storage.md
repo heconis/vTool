@@ -205,7 +205,7 @@ vTool v3の設定、プロファイル、登録画像、初回セットアップ
   },
   "display": {
     "backgroundMode": "solid",
-    "backgroundColor": "#EAF5FFFF",
+    "backgroundColor": "#00FF00FF",
     "avatar": {
       "offsetX": 0.0,
       "offsetY": 0.0,

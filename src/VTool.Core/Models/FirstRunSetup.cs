@@ -16,6 +16,10 @@ public sealed record FirstRunDraft
 
     public AudioInputDevice? Microphone { get; init; }
 
+    public bool BrightnessEnabled { get; init; } = true;
+
+    public bool JumpEnabled { get; init; } = true;
+
     public required DateTimeOffset UpdatedAtUtc { get; init; }
 
     public static FirstRunDraft CreateDefault(DateTimeOffset now) => new()
@@ -29,6 +33,10 @@ public sealed record AudioInputDevice(
     string EndpointId,
     string DisplayName,
     bool IsSystemDefault);
+
+public sealed record ApplicationAudioSource(
+    string Identity,
+    string DisplayName);
 
 public sealed record AvatarReactionSnapshot(
     double Brightness,

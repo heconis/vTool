@@ -192,6 +192,40 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsBrightnessEnabled
+    {
+        get => _draft.BrightnessEnabled;
+        set
+        {
+            if (_draft.BrightnessEnabled == value)
+            {
+                return;
+            }
+
+            _draft = _draft with { BrightnessEnabled = value };
+            OnPropertyChanged();
+            ApplyReactionToPreview(AudioLevel);
+            _ = SaveVoiceMotionAsync();
+        }
+    }
+
+    public bool IsJumpEnabled
+    {
+        get => _draft.JumpEnabled;
+        set
+        {
+            if (_draft.JumpEnabled == value)
+            {
+                return;
+            }
+
+            _draft = _draft with { JumpEnabled = value };
+            OnPropertyChanged();
+            ApplyReactionToPreview(AudioLevel);
+            _ = SaveVoiceMotionAsync();
+        }
+    }
+
     public double AudioLevel
     {
         get => _audioLevel;
@@ -362,6 +396,8 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
                 _applicationSettings).ConfigureAwait(true);
             _draft = completion.Draft;
             _applicationSettings = completion.ApplicationSettings;
+            OnPropertyChanged(nameof(IsBrightnessEnabled));
+            OnPropertyChanged(nameof(IsJumpEnabled));
             LegacyImportNotice = completion.Result.Status == LegacyMigrationStatus.PartialSuccess
                 ? $"以前の設定を一部引き継ぎました（表情{completion.Result.RestoredExpressionCount}個・画像{completion.Result.RestoredImageCount}枚）。読み込めなかった画像は後から設定できます。マイクを選び直してください。"
                 : $"以前の設定を引き継ぎました（表情{completion.Result.RestoredExpressionCount}個・画像{completion.Result.RestoredImageCount}枚）。マイクを選び直してください。";
@@ -591,20 +627,38 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
 
             var smoothed = level >= AudioLevel ? level : Math.Max(level, AudioLevel * 0.72);
             AudioLevel = smoothed;
-            var reaction = AvatarReactionCalculator.Calculate(smoothed, _reducedMotion);
-            PreviewOpacity = reaction.Brightness;
-            PreviewOffsetY = reaction.OffsetY;
-            VoiceStatus = reaction.VoiceDetected ? "声を検出しました" : "待機中";
+            ApplyReactionToPreview(smoothed);
         });
     }
 
     private void ResetReaction()
     {
         AudioLevel = 0;
-        var reaction = AvatarReactionCalculator.Calculate(0, _reducedMotion);
-        PreviewOpacity = reaction.Brightness;
-        PreviewOffsetY = reaction.OffsetY;
-        VoiceStatus = "待機中";
+        ApplyReactionToPreview(0);
+    }
+
+    private void ApplyReactionToPreview(double level)
+    {
+        var reaction = AvatarReactionCalculator.Calculate(level, _reducedMotion);
+        PreviewOpacity = _draft.BrightnessEnabled ? reaction.Brightness : 1;
+        PreviewOffsetY = _draft.JumpEnabled ? reaction.OffsetY : 0;
+        VoiceStatus = reaction.VoiceDetected ? "声を検出しました" : "待機中";
+    }
+
+    private async Task SaveVoiceMotionAsync()
+    {
+        try
+        {
+            await _setupService.UpdateVoiceMotionAsync(
+                _draft,
+                _draft.BrightnessEnabled,
+                _draft.JumpEnabled).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            ErrorMessage = "動きの設定を保存できませんでした。もう一度お試しください。";
+            _logger.Warning("setup.voiceMotionSaveFailed", exception.Message);
+        }
     }
 
     private void RaiseCommandStates()
