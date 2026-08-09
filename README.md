@@ -1,46 +1,67 @@
 # vTool
 
-vToolは、キャラクター画像をマイクなどの音声へ反応させ、口パクや簡単な動きとして表示するWindows向けデスクトップアプリです。
+vToolは、マイクやPCの音に合わせてPNGキャラクターを動かせる、Windows向けの配信支援アプリです。
 
-現在、このリポジトリでは旧版を全面刷新した`vTool v3.0.0`を開発しています。Windows 11向けの公開テスト版をGitHub Releasesで配布しています。
+画像1枚を選び、使うマイクを選ぶだけで始められます。必要になったら、口パク、まばたき、表情、ホットキーを後から追加できます。
 
-## ダウンロード
+## 配布状況
 
-- [最新の公開テスト版 v3.0.0-beta.7](https://github.com/heconis/vTool/releases/tag/v3.0.0-beta.7)
-- 対応環境: Windows 11 64-bit
+v3.0.0正式版へ向けた公開テストを行っています。
 
-`vTool-Setup.exe`をダウンロードして実行します。現在のベータ版は未署名のため、Windows Defender SmartScreenが表示される場合があります。配布元と同梱の`SHA256SUMS.txt`を確認してください。
+- [v3公開テスト版をダウンロード](https://github.com/heconis/vTool/releases)
+- 対応OS: Windows 11 64-bit
+- 正式サポート外: Windows 10、ARM64、ポータブル版
 
-アンインストールはWindows 11の`設定` → `アプリ` → `インストールされているアプリ`から行います。再インストールに備えて設定は`%LocalAppData%\vTool`へ残ります。完全に削除する場合は、vToolを終了・アンインストールした後にこのフォルダーを削除してください。
+現在のベータ版は未署名です。Windows Defender SmartScreenが表示された場合は、配布元とリリースに添付した`SHA256SUMS.txt`を確認してください。
 
-## v3の方針
+## かんたんな始め方
 
-- 画像1枚とマイクの選択だけで使い始められる
-- 口パク、まばたき、表情を必要に応じて後から追加できる
-- 設定画面をOBS用キャラクター画面と分離する
-- Windows 11 64-bitを正式な動作対象とする
-- C#、.NET 10 LTS、WPFで新規実装する
-- BOOTHを主な利用者向け配布窓口とする
-- GitHub Releasesを更新配布基盤として使用する
-- ソースコードをMIT Licenseで公開する
+1. `vTool-Setup.exe`をダウンロードして実行します。
+2. 初回画面で、表示したいPNG画像を1枚選びます。
+3. 使用するマイクを選び、声への反応を確認します。
+4. `この設定で始める`を押すと、キャラクター画面が表示されます。
 
-## 現在の状態
+キャラクター画面では、ドラッグで位置を、マウスホイールで大きさを変更できます。画面をダブルクリックすると、OBSへ映り込まない別ウィンドウで設定が開きます。
 
-要件・画面・技術方針と技術検証を終え、製品コードの基盤、初回セットアップ、OBS向けキャラクター出力、設定、表情とアニメーション、音声入力とホットキー、旧版設定の引き継ぎ、インストールと手動アップデートを実装しました。
+詳しい操作とOBSへの取り込み方法は[利用ガイド](docs/user-guide.md)を参照してください。
 
-現在の製品アプリでは、画像を1枚選び、Windowsのマイクを確認するだけでプロフィールを作成できます。選択画像は管理領域へコピーされ、セットアップ途中の再開、完了後のキャラクター表示、再起動後の復元にも対応しています。
+## 主な機能
 
-キャラクター画面はDirect3D 11で描画し、OBSゲームキャプチャ向けの背景透過に対応しています。画面上のドラッグで位置を、ホイールで大きさを調整でき、ダブルクリックするとOBSへ映り込まない別ウィンドウで設定を開きます。
+- 画像1枚とマイクだけで完了する初回セットアップ
+- マイク、PC全体の音、指定したアプリの音への反応
+- 明暗、ジャンプ、3段階の口パク、自動まばたき、呼吸
+- 自由に追加・並べ替えできる表情
+- 表情追加時の`Alt + 数字`ホットキー自動割り当て
+- OBSゲームキャプチャ向けの背景透過
+- OBS用キャラクター画面と分離された設定画面
+- 旧vTool v2.31設定の引き継ぎ
+- 設定を維持するインストールとアプリ内アップデート
 
-設定画面では、画像とマイクの変更、入力レベルの確認、明暗とジャンプ、背景色と透過、キャラクター配置の固定・リセットを自動保存で変更できます。設定を開けない場合の復旧用として、タスクトレイから設定表示と終了も行えます。
+## OBSで使用する
 
-表情は自由に追加、名前変更、並べ替え、削除でき、追加時には`Alt + 数字`を自動割り当てします。表情ごとに通常、3段階の口パク、口を閉じた目閉じ、発話中の目閉じ画像を登録でき、不足している画像は近い状態へ自動的にフォールバックします。自動まばたきと呼吸モーションにも対応しています。
+OBSの`ソース`から`ゲームキャプチャ`または`ウィンドウキャプチャ`を追加し、`vTool - キャラクター`を選びます。
 
-音声入力はマイク、PC全体の再生音、指定したアプリの音から選べます。周囲の音と普段の声による自動調整、3段階のしきい値を使った手動調整にも対応しています。表情切り替えと「設定を開く」のグローバルホットキーは任意の組み合わせへ変更・解除でき、アプリ内の重複やOS登録の競合を案内します。
+背景を透過する場合は、vToolの`背景・表示`で`透過`を選び、OBSのゲームキャプチャで`透過を許可`を有効にしてください。vToolの画面上では背景が黒く見えますが、OBSでは透明として合成されます。
+
+## 設定とアップデート
+
+- 設定を開く: キャラクター画面をダブルクリック、またはタスクトレイのvToolアイコンを右クリック
+- 位置変更: キャラクターをドラッグ
+- 大きさ変更: キャラクター上でマウスホイール
+- 表情切り替え: 初期状態では`Alt + 1`から順に割り当て
+- アップデート: 起動時は確認だけを行い、設定画面で同意した場合だけ適用・再起動
+
+設定、登録画像の管理用コピー、ログは`%LocalAppData%\vTool`へ保存します。音声や登録画像を開発者のサーバーへ送信することはありません。
+
+## アンインストール
+
+Windows 11の`設定` → `アプリ` → `インストールされているアプリ`からvToolをアンインストールします。
+
+再インストール時に復元できるよう、設定は`%LocalAppData%\vTool`へ残ります。完全に削除する場合は、vToolを終了・アンインストールした後にこのフォルダーを削除してください。旧vToolの`settings.db`と、登録元のPNG画像は削除しません。
 
 ## 開発
 
-Windows 11と.NET 10 SDKを使用します。
+vTool v3はC#、.NET 10 LTS、WPF、Direct3D 11で開発しています。
 
 ```powershell
 dotnet restore vTool.sln
@@ -49,36 +70,18 @@ dotnet test vTool.sln --configuration Release --no-build
 dotnet run --project src/VTool.App/VTool.App.csproj
 ```
 
-製品アプリを起動すると、設定とログを`%LocalAppData%\vTool`へ保存します。旧版の`settings.db`は読み書きしません。
+製品の設計と開発方針は[設計ドキュメント一覧](docs/README.md)を参照してください。
 
-## ドキュメント
+## ポリシー
 
-- [設計ドキュメント一覧](docs/README.md)
-- [製品要件](docs/product-requirements.md)
-- [技術スタックと配布構成](docs/architecture/technology-stack.md)
-- [アプリケーション構成](docs/architecture/application-architecture.md)
-- [実装計画](docs/development/implementation-plan.md)
-- [リリース手順](docs/development/release-process.md)
+- [利用ガイド](docs/user-guide.md)
 - [プライバシーポリシー](PRIVACY.md)
-- [Code signing policy](CODE_SIGNING_POLICY.md)
 - [セキュリティポリシー](SECURITY.md)
-- [旧版から読み取った仕様](docs/legacy-specification.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [公式版と派生版の表示方針](TRADEMARKS.md)
+- [Code signing policy](CODE_SIGNING_POLICY.md)
 
-画面モックアップは設計確認用であり、正式な製品画像や同梱素材ではありません。外部素材とライセンスは[Third-party notices](THIRD_PARTY_NOTICES.md)で管理します。
-
-## 旧版について
-
-旧版のコードは設定移行と仕様確認に使用しますが、v3の公開ソースにはそのまま含めません。v3は旧版コードの移植ではなく、新しい技術構成で再実装します。
-
-## ライセンス
-
-vToolのソースコードとheconisが作成した関連文書は[MIT License](LICENSE)で公開します。
-
-外部ライブラリと素材は[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、公式版と派生版の表示方針は[TRADEMARKS.md](TRADEMARKS.md)を参照してください。
-
-## Code signing policy
-
-[Code signing policy](CODE_SIGNING_POLICY.md)では、正式なWindows向け配布物の生成・確認・署名経路を公開しています。
+vToolのソースコードとheconisが作成した関連文書は[MIT License](LICENSE)で公開しています。
 
 Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
