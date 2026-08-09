@@ -2,7 +2,16 @@
 
 vToolは、キャラクター画像をマイクなどの音声へ反応させ、口パクや簡単な動きとして表示するWindows向けデスクトップアプリです。
 
-現在、このリポジトリでは旧版を全面刷新した`vTool v3.0.0`を開発しています。正式な配布物はまだありません。
+現在、このリポジトリでは旧版を全面刷新した`vTool v3.0.0`を開発しています。Windows 11向けの公開テスト版をGitHub Releasesで配布しています。
+
+## ダウンロード
+
+- [最新の公開テスト版 v3.0.0-beta.7](https://github.com/heconis/vTool/releases/tag/v3.0.0-beta.7)
+- 対応環境: Windows 11 64-bit
+
+`vTool-Setup.exe`をダウンロードして実行します。現在のベータ版は未署名のため、Windows Defender SmartScreenが表示される場合があります。配布元と同梱の`SHA256SUMS.txt`を確認してください。
+
+アンインストールはWindows 11の`設定` → `アプリ` → `インストールされているアプリ`から行います。再インストールに備えて設定は`%LocalAppData%\vTool`へ残ります。完全に削除する場合は、vToolを終了・アンインストールした後にこのフォルダーを削除してください。
 
 ## v3の方針
 
@@ -27,7 +36,7 @@ vToolは、キャラクター画像をマイクなどの音声へ反応させ、
 
 表情は自由に追加、名前変更、並べ替え、削除でき、追加時には`Alt + 数字`を自動割り当てします。表情ごとに通常、3段階の口パク、口を閉じた目閉じ、発話中の目閉じ画像を登録でき、不足している画像は近い状態へ自動的にフォールバックします。自動まばたきと呼吸モーションにも対応しています。
 
-詳細設定では、推奨のマイク入力とPC全体の再生音を切り替えられます。表情切り替えと「設定を開く」のグローバルホットキーは任意の組み合わせへ変更・解除でき、アプリ内の重複やOS登録の競合を案内します。
+音声入力はマイク、PC全体の再生音、指定したアプリの音から選べます。周囲の音と普段の声による自動調整、3段階のしきい値を使った手動調整にも対応しています。表情切り替えと「設定を開く」のグローバルホットキーは任意の組み合わせへ変更・解除でき、アプリ内の重複やOS登録の競合を案内します。
 
 ## 開発
 
@@ -52,9 +61,10 @@ dotnet run --project src/VTool.App/VTool.App.csproj
 - [リリース手順](docs/development/release-process.md)
 - [プライバシーポリシー](PRIVACY.md)
 - [Code signing policy](CODE_SIGNING_POLICY.md)
+- [セキュリティポリシー](SECURITY.md)
 - [旧版から読み取った仕様](docs/legacy-specification.md)
 
-画面モックアップは設計確認用であり、正式な製品画像や同梱素材ではありません。リポジトリをPublicへ変更する前に、外部素材とライセンスを再確認します。
+画面モックアップは設計確認用であり、正式な製品画像や同梱素材ではありません。外部素材とライセンスは[Third-party notices](THIRD_PARTY_NOTICES.md)で管理します。
 
 ## 旧版について
 
@@ -65,5 +75,11 @@ dotnet run --project src/VTool.App/VTool.App.csproj
 vToolのソースコードとheconisが作成した関連文書は[MIT License](LICENSE)で公開します。
 
 外部ライブラリと素材は[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、公式版と派生版の表示方針は[TRADEMARKS.md](TRADEMARKS.md)を参照してください。
+
+## Code signing policy
+
+[Code signing policy](CODE_SIGNING_POLICY.md)では、正式なWindows向け配布物の生成・確認・署名経路を公開しています。
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
 Copyright (c) 2026 heconis

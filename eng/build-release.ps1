@@ -45,6 +45,15 @@ try {
         -p:Version=$Version
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
 
+    $publishedExecutable = Join-Path $publishDirectory 'vTool.exe'
+    $versionInfo = (Get-Item -LiteralPath $publishedExecutable).VersionInfo
+    if ($versionInfo.ProductName -ne 'vTool') {
+        throw "Published executable has unexpected product name: $($versionInfo.ProductName)"
+    }
+    if ($versionInfo.ProductVersion -ne $Version) {
+        throw "Published executable has unexpected product version: $($versionInfo.ProductVersion)"
+    }
+
     $packArguments = @(
         'pack',
         '--packId', 'heconis.vTool',

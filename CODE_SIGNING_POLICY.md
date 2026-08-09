@@ -1,6 +1,6 @@
 # Code signing policy
 
-最終更新: 2026-08-08
+最終更新: 2026-08-09
 
 vToolの正式なWindows向け配布物は、公開リポジトリのソースコードとビルド手順からGitHub Actionsで生成します。署名導入後は、同じ検証済み成果物をGitHub ReleasesとBOOTHへ公開します。
 
@@ -8,9 +8,9 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ## 役割
 
-- Committer: [heconis](https://github.com/heconis)
-- Reviewer: [heconis](https://github.com/heconis)
-- Approver: [heconis](https://github.com/heconis)
+- Authors: [heconis](https://github.com/heconis)
+- Reviewers: [heconis](https://github.com/heconis)
+- Approvers: [heconis](https://github.com/heconis)
 
 個人開発のため現時点では同一人物が各役割を担当します。外部からの変更はPull Requestで内容を確認してから取り込み、署名要求はリリース内容を再確認して手動で承認します。
 
