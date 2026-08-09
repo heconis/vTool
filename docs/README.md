@@ -26,7 +26,7 @@
 | [architecture/licensing.md](architecture/licensing.md) | MIT License、外部素材、名称・ロゴの扱い | Accepted |
 | [development/implementation-plan.md](development/implementation-plan.md) | 実装順序、品質条件、次のPRの範囲 | Accepted |
 | [development/release-process.md](development/release-process.md) | インストーラー、更新、未署名ベータ、署名後の公開手順 | Implemented |
-| [development/beta-test-plan.md](development/beta-test-plan.md) | Windows 11実機テスト、公開阻止条件、ベータ公開判定 | In progress |
+| [development/beta-test-plan.md](development/beta-test-plan.md) | Windows 11実機テスト、公開阻止条件、ベータ公開判定 | Completed |
 | [decisions/0001-product-direction.md](decisions/0001-product-direction.md) | 初期の製品方針と確定事項 | Accepted |
 | [decisions/0002-expression-and-audio-input.md](decisions/0002-expression-and-audio-input.md) | 表情数とPC音入力の方針 | Accepted |
 | [decisions/0003-settings-entry.md](decisions/0003-settings-entry.md) | 設定画面を開く方法 | Accepted |

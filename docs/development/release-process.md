@@ -2,9 +2,9 @@
 
 状態: Implemented
 
-版: 1.0
+版: 1.1
 
-最終更新: 2026-08-08
+最終更新: 2026-08-09
 
 ## 1. 対象
 
@@ -32,6 +32,8 @@ dotnet test vTool.sln --configuration Release --no-restore
 | `*-Portable.zip` | 検証用。初期リリースでは正式配布しない |
 
 ## 3. 未署名ベータの公開
+
+アプリは認証情報を持たずにGitHub Releasesを確認するため、`heconis/vTool`リポジトリをPublicにしておく。PrivateではGitHub APIが404を返し、更新を確認できない。アクセストークンをアプリへ埋め込まない。
 
 1. GitHub Actionsの`Build draft release`をSemVer形式のバージョンで手動実行する。
 2. 全テストに合格したことを確認する。
