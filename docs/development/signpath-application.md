@@ -1,8 +1,10 @@
 # SignPath Foundation申請準備
 
-最終更新: 2026-08-09
+最終更新: 2026-08-13
 
-状態: Submitted（2026-08-09）
+状態: Not accepted（2026-08-13）
+
+2026年8月13日に審査結果を受領した。コード、安全性、ライセンス、ビルド方式ではなく、GitHub上の採用状況、外部記事、独立した言及など、Foundation証明書に必要な公開認知度のシグナルが現時点では不足していることが理由だった。v3.0.0は未署名で正式公開し、利用実績と外部で確認できる認知を蓄積した後に再申請を検討する。有料契約は現時点では採用しない。
 
 ## 申請対象
 
@@ -52,7 +54,14 @@ vTool does not include telemetry or advertising. Network access is limited to
 checking and downloading user-initiated updates from this repository's GitHub Releases.
 ```
 
-## 承認後に行うこと
+## 将来再申請する際の確認
+
+- GitHub Stars、Forks、外部Contributorなど、公開リポジトリ上の採用状況
+- 紹介記事、動画、SNS、コミュニティでの独立した言及
+- BOOTHの累計ダウンロード数と、v3公開後の継続的な利用実績
+- リリースと保守の継続性
+
+## 将来承認された場合に行うこと
 
 1. SignPathから案内されたGitHub AppとTrusted Build Systemを設定する。
 2. 発行されたOrganization ID、Project slug、Signing policy slug、Artifact configuration slugを使い、推測値を置かずに署名ジョブを追加する。

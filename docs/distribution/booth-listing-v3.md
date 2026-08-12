@@ -93,6 +93,8 @@ Windows 10、ARM64、ポータブル版は正式サポート外です。
 
 ダウンロードした「vTool-Setup.exe」を実行してください。
 
+v3.0.0の配布ファイルにはコード署名がないため、Windows Defender SmartScreenが表示される場合があります。BOOTHのこの商品ページからダウンロードしたファイルであることを確認して実行してください。
+
 🔷 アップデート
 
 起動時に新しいバージョンの有無だけを確認します。
@@ -128,23 +130,6 @@ X（旧Twitter）
 https://x.com/heconis
 ```
 
-## コード署名の表示
-
-SignPath Foundationの承認後、商品説明の末尾へ次を追加します。承認前は掲載しません。
-
-```text
-🔷 コード署名
-
-正式なWindows向け配布物にはコード署名を付けています。
-
-Free code signing provided by SignPath.io, certificate by SignPath Foundation.
-https://signpath.io/
-https://signpath.org/
-
-Code signing policy
-https://github.com/heconis/vTool/blob/main/CODE_SIGNING_POLICY.md
-```
-
 ## v2からv3へ更新するときの告知
 
 商品説明の先頭へ、公開後しばらく次を掲載します。
@@ -165,5 +150,5 @@ v3はインストーラー形式です。「vTool-Setup.exe」を実行してご
 - 商品画像をv3の実画面へ差し替える。
 - 対応OSをWindows 11 64-bitとする。
 - v2の単体EXE、Windows 10対応、4枚必須、再配布禁止の説明を残さない。
-- 正式版の署名状態に合わせてSmartScreenとコード署名の説明を確定する。
+- 未署名であることとSmartScreenの案内を掲載する。
 - BOOTHへ登録したインストーラーがGitHub Releases版と同じSHA-256であることを確認する。
