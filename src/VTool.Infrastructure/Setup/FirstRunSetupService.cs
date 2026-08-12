@@ -114,12 +114,14 @@ public sealed class FirstRunSetupService : IDisposable
     public Task<LegacyMigrationPreview?> DetectLegacySettingsAsync(
         FirstRunDraft draft,
         ApplicationSettings settings,
+        bool reconsiderPreviousDecision = false,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(draft);
         ArgumentNullException.ThrowIfNull(settings);
         if (draft.NormalImage is not null
-            || settings.LegacyImport.Decision != LegacyImportDecision.NotAsked)
+            || (!reconsiderPreviousDecision
+                && settings.LegacyImport.Decision != LegacyImportDecision.NotAsked))
         {
             return Task.FromResult<LegacyMigrationPreview?>(null);
         }

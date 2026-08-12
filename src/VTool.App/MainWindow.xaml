@@ -448,14 +448,10 @@
                            Foreground="#61777F" />
             </StackPanel>
 
-            <Image Source="{Binding PreviewImage}"
-                   Stretch="Uniform"
-                   Margin="90,120,90,90"
-                   Opacity="{Binding PreviewOpacity}"
-                   Visibility="{Binding HasImage, Converter={StaticResource BooleanToVisibility}}"
-                   RenderOptions.BitmapScalingMode="HighQuality">
-                <Image.Style>
-                    <Style TargetType="Image">
+            <Grid Margin="90,120,90,90"
+                  Visibility="{Binding HasImage, Converter={StaticResource BooleanToVisibility}}">
+                <Grid.Style>
+                    <Style TargetType="Grid">
                         <Setter Property="MaxWidth" Value="560" />
                         <Setter Property="MaxHeight" Value="560" />
                         <Style.Triggers>
@@ -465,11 +461,25 @@
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
-                </Image.Style>
-                <Image.RenderTransform>
-                    <TranslateTransform Y="{Binding PreviewOffsetY}" />
-                </Image.RenderTransform>
-            </Image>
+                </Grid.Style>
+                <Image Source="{Binding PreviewImage}"
+                       Stretch="Uniform"
+                       RenderOptions.BitmapScalingMode="HighQuality">
+                    <Image.RenderTransform>
+                        <TranslateTransform Y="{Binding PreviewOffsetY}" />
+                    </Image.RenderTransform>
+                </Image>
+                <Rectangle Fill="Black"
+                           Opacity="{Binding PreviewDimOpacity}"
+                           IsHitTestVisible="False">
+                    <Rectangle.OpacityMask>
+                        <ImageBrush ImageSource="{Binding PreviewImage}" Stretch="Uniform" />
+                    </Rectangle.OpacityMask>
+                    <Rectangle.RenderTransform>
+                        <TranslateTransform Y="{Binding PreviewOffsetY}" />
+                    </Rectangle.RenderTransform>
+                </Rectangle>
+            </Grid>
 
             <TextBlock HorizontalAlignment="Center"
                        VerticalAlignment="Bottom"
