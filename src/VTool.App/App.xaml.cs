@@ -346,7 +346,8 @@ public partial class App : Application
                     completion.ApplicationSettings,
                     completion.NormalImagePath);
                 return Task.CompletedTask;
-            });
+            },
+            reconsiderLegacyImport: true);
         setupWindow = new MainWindow(setupViewModel)
         {
             Owner = outputWindow,

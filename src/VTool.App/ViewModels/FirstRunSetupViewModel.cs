@@ -18,6 +18,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
     private readonly IImageFilePicker _imageFilePicker;
     private readonly RollingFileLogger _logger;
     private readonly Func<FirstRunCompletion, Task> _onCompleted;
+    private readonly bool _reconsiderLegacyImport;
     private readonly bool _reducedMotion;
     private readonly SemaphoreSlim _microphoneSelectionGate = new(1, 1);
     private ApplicationSettings _applicationSettings;
@@ -28,7 +29,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
     private string? _imageDetails;
     private AudioInputDevice? _selectedMicrophone;
     private double _audioLevel;
-    private double _previewOpacity = 0.72;
+    private double _previewDimOpacity = 0.28;
     private double _previewOffsetY;
     private string _voiceStatus = "待機中";
     private string? _errorMessage;
@@ -45,7 +46,8 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         RollingFileLogger logger,
         ApplicationSettings applicationSettings,
         FirstRunDraft draft,
-        Func<FirstRunCompletion, Task> onCompleted)
+        Func<FirstRunCompletion, Task> onCompleted,
+        bool reconsiderLegacyImport = false)
     {
         _setupService = setupService ?? throw new ArgumentNullException(nameof(setupService));
         _audioInputMonitor = audioInputMonitor ?? throw new ArgumentNullException(nameof(audioInputMonitor));
@@ -54,6 +56,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         _applicationSettings = applicationSettings ?? throw new ArgumentNullException(nameof(applicationSettings));
         _draft = draft ?? throw new ArgumentNullException(nameof(draft));
         _onCompleted = onCompleted ?? throw new ArgumentNullException(nameof(onCompleted));
+        _reconsiderLegacyImport = reconsiderLegacyImport;
         _reducedMotion = !SystemParameters.ClientAreaAnimation;
         _currentStep = draft.LastStep == SetupStep.Microphone && draft.NormalImage is not null
             ? SetupStep.Microphone
@@ -232,10 +235,10 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _audioLevel, value);
     }
 
-    public double PreviewOpacity
+    public double PreviewDimOpacity
     {
-        get => _previewOpacity;
-        private set => SetProperty(ref _previewOpacity, value);
+        get => _previewDimOpacity;
+        private set => SetProperty(ref _previewDimOpacity, value);
     }
 
     public double PreviewOffsetY
@@ -280,7 +283,10 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
     {
         try
         {
-            LegacyPreview = await _setupService.DetectLegacySettingsAsync(_draft, _applicationSettings)
+            LegacyPreview = await _setupService.DetectLegacySettingsAsync(
+                    _draft,
+                    _applicationSettings,
+                    _reconsiderLegacyImport)
                 .ConfigureAwait(true);
             if (LegacyPreview is not null)
             {
@@ -456,7 +462,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
             _draft = await _setupService.MoveToImageStepAsync(_draft).ConfigureAwait(true);
             CurrentStep = SetupStep.Image;
             AudioLevel = 0;
-            PreviewOpacity = 1;
+            PreviewDimOpacity = 0;
             PreviewOffsetY = 0;
             VoiceStatus = "待機中";
         }
@@ -605,7 +611,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
         PreviewImage = BitmapLoader.Load(path);
         if (IsImageStep)
         {
-            PreviewOpacity = 1;
+            PreviewDimOpacity = 0;
             PreviewOffsetY = 0;
         }
 
@@ -640,7 +646,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
     private void ApplyReactionToPreview(double level)
     {
         var reaction = AvatarReactionCalculator.Calculate(level, _reducedMotion);
-        PreviewOpacity = _draft.BrightnessEnabled ? reaction.Brightness : 1;
+        PreviewDimOpacity = _draft.BrightnessEnabled ? 1d - reaction.Brightness : 0;
         PreviewOffsetY = _draft.JumpEnabled ? reaction.OffsetY : 0;
         VoiceStatus = reaction.VoiceDetected ? "声を検出しました" : "待機中";
     }

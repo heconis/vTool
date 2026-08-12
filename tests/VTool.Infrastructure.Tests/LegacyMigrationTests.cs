@@ -114,6 +114,40 @@ public sealed class LegacyMigrationTests
         Assert.Equal(before, Capture(databasePath));
     }
 
+    [Theory]
+    [InlineData(LegacyImportDecision.Accepted)]
+    [InlineData(LegacyImportDecision.Declined)]
+    public async Task DetectLegacySettings_ReconsidersPreviousDecisionOnlyForExplicitRestart(
+        LegacyImportDecision previousDecision)
+    {
+        using var temporary = new TemporaryDirectory();
+        var root = Path.Combine(temporary.Path, "app-data");
+        Directory.CreateDirectory(root);
+        await CreateLegacyDatabaseAsync(root);
+        var paths = new AppDataPaths(root);
+        paths.EnsureCreated();
+        using var applicationRepository = new ApplicationSettingsRepository(paths);
+        using var setup = new FirstRunSetupService(
+            paths,
+            applicationRepository,
+            new ProfileRepository(paths),
+            new ManagedImageImporter());
+        var application = ApplicationSettings.CreateDefault() with
+        {
+            LegacyImport = new LegacyImportState { Decision = previousDecision },
+        };
+        var draft = await setup.LoadDraftAsync();
+
+        var normalStartup = await setup.DetectLegacySettingsAsync(draft, application);
+        var explicitRestart = await setup.DetectLegacySettingsAsync(
+            draft,
+            application,
+            reconsiderPreviousDecision: true);
+
+        Assert.Null(normalStartup);
+        Assert.NotNull(explicitRestart);
+    }
+
     [Fact]
     public async Task Import_RealLegacyDatabaseCopyWhenPathIsProvided()
     {
