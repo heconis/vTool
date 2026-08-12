@@ -1,8 +1,8 @@
 # コード署名とSmartScreen対応
 
 状態: Accepted  
-版: 1.1
-最終更新: 2026-08-08
+版: 1.2
+最終更新: 2026-08-13
 
 ## 1. 目的
 
@@ -32,9 +32,11 @@ Microsoft Defender SmartScreenは、インターネットから取得したア�
 - 署名後のファイルを変更せず、そのままGitHub ReleasesとBOOTHへ公開する。
 - GitHub Releasesには公開成果物のSHA-256チェックサムも掲載する。
 
-### 3.2 申請前のテスト版
+2026年8月13日、SignPath Foundationの初回申請は、Foundation証明書に必要な公開認知度のシグナルが現時点では不足しているとして採用されなかった。v3.0.0は本節の代替方針に従い、未署名の正式版として公開する。
 
-SignPath Foundationは既に公開・保守されているプロジェクトであることを申請条件としているため、最初の開発版またはβ版は未署名になる可能性がある。
+### 3.2 未署名版
+
+SignPath Foundationの採用前に公開する開発版、β版、正式版は未署名になる。
 
 - 未署名版であることをダウンロードページへ明示する。
 - SmartScreenが表示された場合の確認方法を日本語で短く案内する。
@@ -77,7 +79,7 @@ SignPath Foundationは既に公開・保守されているプロジェクトで�
 - `Code signing policy`を公開し、SignPath Foundationによる署名であることを明記する。
 - 署名申請前に、署名対象と同じ構成の公開版を1回リリースする。
 
-申請承認前は、GitHub Actionsから未署名のDraft Releaseだけを作成する。SignPathのOrganization ID、Project slug、Signing policy slug、Artifact configuration slugが発行された後に署名ジョブを追加し、推測した識別子や署名を省略して公開へ進む経路は作らない。
+署名導入前は、GitHub Actionsから未署名のDraft Releaseを作成し、実機確認後に公開する。SignPathのOrganization ID、Project slug、Signing policy slug、Artifact configuration slugが将来発行された場合だけ署名ジョブを追加し、推測した識別子は使用しない。
 
 ## 6. 利用者への表示
 
@@ -92,7 +94,7 @@ SignPath Foundationは既に公開・保守されているプロジェクトで�
 - BOOTHとGitHub Releasesに同一ハッシュのインストーラーを公開できる。
 - 署名済みファイルを後から変更せずに配布する。
 - 署名または更新パッケージ検証に失敗した場合、vToolを終了せず現行版を継続できる。
-- 未署名テスト版では、利用者が配布元とチェックサムを確認できる。
+- 未署名版では、利用者が配布元とチェックサムを確認できる。
 
 ## 関連
 

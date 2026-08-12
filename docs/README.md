@@ -26,9 +26,9 @@
 | [architecture/code-signing.md](architecture/code-signing.md) | コード署名、SmartScreen、SignPath申請方針 | Accepted |
 | [architecture/licensing.md](architecture/licensing.md) | MIT License、外部素材、名称・ロゴの扱い | Accepted |
 | [development/implementation-plan.md](development/implementation-plan.md) | 実装順序、品質条件、次のPRの範囲 | Accepted |
-| [development/release-process.md](development/release-process.md) | インストーラー、更新、未署名ベータ、署名後の公開手順 | Implemented |
+| [development/release-process.md](development/release-process.md) | インストーラー、更新、未署名リリース、将来の署名導入手順 | Implemented |
 | [development/beta-test-plan.md](development/beta-test-plan.md) | Windows 11実機テスト、公開阻止条件、ベータ公開判定 | Completed |
-| [development/signpath-application.md](development/signpath-application.md) | SignPath Foundation申請要件、説明文、承認後の作業 | Ready |
+| [development/signpath-application.md](development/signpath-application.md) | SignPath Foundation初回申請の結果と再申請条件 | Not accepted |
 | [distribution/booth-listing-v3.md](distribution/booth-listing-v3.md) | v3正式版のBOOTH商品名、説明文、掲載時チェック | Ready |
 | [distribution/release-announcement-v3.md](distribution/release-announcement-v3.md) | v3正式公開時のX告知文、画像、投稿順 | Ready |
 | [releases/3.0.0.md](releases/3.0.0.md) | v3.0.0正式版のGitHub Release向け説明 | Ready |

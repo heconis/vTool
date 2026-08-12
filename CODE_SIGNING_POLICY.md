@@ -1,10 +1,10 @@
 # Code signing policy
 
-最終更新: 2026-08-09
+最終更新: 2026-08-13
 
-vToolの正式なWindows向け配布物は、公開リポジトリのソースコードとビルド手順からGitHub Actionsで生成します。署名導入後は、同じ検証済み成果物をGitHub ReleasesとBOOTHへ公開します。
+vToolの正式なWindows向け配布物は、公開リポジトリのソースコードとビルド手順からGitHub Actionsで生成します。v3.0.0はコード署名なしで公開し、GitHub Actionsで生成したSHA-256チェックサムを提供します。
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+SignPath Foundationの無償OSSプログラムへ申請しましたが、現時点では公開認知度に関する基準を満たさず採用されませんでした。利用実績と外部で確認できる認知が十分に蓄積した段階で再申請を検討します。現在、SignPath Foundationによるコード署名が提供されているという表示は行いません。
 
 ## 役割
 
@@ -17,17 +17,13 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 ## 署名対象と経路
 
 - vTool自身の公開ソースから生成されるWindows実行ファイルとインストーラーだけを対象とします。
-- GitHubホストランナー上でテストとビルドを行い、GitHub Actionsの成果物をSignPathへ提出します。
-- 署名済みファイルの製品名、バージョン、署名、タイムスタンプを検証します。
-- 署名後の成果物を変更せず、SHA-256チェックサムとともに公開します。
-- 署名要求ごとにApproverの手動承認を必要とします。
+- GitHubホストランナー上でテストとビルドを行います。
+- 製品名、バージョン、パッケージ構成、SHA-256チェックサムを検証します。
+- GitHub ReleasesとBOOTHには同一ハッシュのインストーラーを公開します。
+- 将来コード署名を導入する場合は、公開ソースから検証可能な成果物だけを署名対象とし、署名とタイムスタンプを公開前に検証します。
 
-SignPathの承認前に公開するベータ版は未署名であることを明記し、同じビルドで生成したSHA-256チェックサムを提供します。公開配布に自己署名証明書は使用しません。
+未署名の配布物にはその旨を明記し、同じビルドで生成したSHA-256チェックサムを提供します。公開配布に自己署名証明書は使用しません。
 
 ## プライバシー
 
 vToolが行う通信と保存内容は[プライバシーポリシー](PRIVACY.md)を参照してください。vToolは、起動時にアップデートを確認する場合、または利用者がアップデートを開始した場合を除き、情報を外部のネットワークシステムへ送信しません。
-
-## SignPath Foundationに関する免責
-
-SignPath Foundation cannot acccept any liability for damages resulting from software signed with certificates that were issued to SignPath Foundation and provided to Open Source projects.

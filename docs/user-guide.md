@@ -19,9 +19,7 @@ Windows 10、ARM64、ポータブル版は正式サポート外です。
 2. `vTool-Setup.exe`を実行します。
 3. インストールが完了するとvToolが起動します。
 
-インストーラーはBOOTHまたはGitHub Releasesの公式配布ページから入手してください。Windows Defender SmartScreenが表示された場合は、配布元とGitHub Releasesに掲載された`SHA256SUMS.txt`を確認してください。
-
-コード署名済みの配布物では、ファイルのプロパティに表示されるデジタル署名も確認できます。署名の有無と発行元は、各リリースの説明に記載します。
+インストーラーはBOOTHまたは`heconis/vTool`のGitHub Releasesから入手してください。v3.0.0の配布ファイルにはコード署名がないため、Windows Defender SmartScreenが表示される場合があります。必要に応じてGitHub Releasesに添付された`SHA256SUMS.txt`でファイルの整合性を確認してください。
 
 ## 3. 初回セットアップ
 
