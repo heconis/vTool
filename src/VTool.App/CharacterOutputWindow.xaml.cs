@@ -29,6 +29,8 @@ public partial class CharacterOutputWindow : Window
     private bool _pointerPressed;
     private bool _dragging;
     private bool _loaded;
+    private bool _closing;
+    private bool _closeApproved;
     private WindowState _lastVisibleWindowState = WindowState.Normal;
 
     public CharacterOutputWindow(CharacterOutputViewModel viewModel, string? alphaDiagnosticsPath = null)
@@ -219,6 +221,8 @@ public partial class CharacterOutputWindow : Window
 
     public void ShowSettings(SettingsSection? section = null)
     {
+        if (_closing) return;
+
         if (_settingsWindow is null)
         {
             _settingsWindow = new SettingsWindow(_viewModel, this);
@@ -246,7 +250,7 @@ public partial class CharacterOutputWindow : Window
 
     private void OnWindowPlacementChanged(object? sender, EventArgs e)
     {
-        if (!_loaded || WindowState == WindowState.Minimized)
+        if (!_loaded || _closing || WindowState == WindowState.Minimized)
         {
             return;
         }
@@ -266,26 +270,47 @@ public partial class CharacterOutputWindow : Window
         OnWindowPlacementChanged(sender, e);
     }
 
-    private void OnClosing(object? sender, CancelEventArgs e)
+    // Setup has already committed the replacement profile. Do not overwrite it
+    // with the outgoing window's settings or stop the shared monitor later.
+    internal void CloseForReplacement()
     {
+        _closeApproved = true;
+        Close();
+    }
+
+    private async void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (_closeApproved) return;
+        e.Cancel = true;
+        if (_closing) return;
+
+        _closing = true;
+        IsEnabled = false;
+        if (_settingsWindow is not null) _settingsWindow.IsEnabled = false;
         _avatarSaveTimer.Stop();
         _windowSaveTimer.Stop();
-        var placement = WindowPlacementController.Capture(this);
-        while (!Task.Run(() => _viewModel.SaveAllAsync(placement)).GetAwaiter().GetResult())
+        // Always leave the first Closing event before invoking Close again.
+        await Dispatcher.Yield();
+        while (true)
         {
-            var retry = MessageBox.Show(
-                "設定を保存できませんでした。もう一度保存しますか？\n\n「いいえ」を選ぶと、今回の変更を保存せず終了します。",
-                "vTool",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
-            if (retry == MessageBoxResult.Yes)
+            var placement = WindowPlacementController.Capture(this);
+            if (await _viewModel.SaveAllAsync(placement))
             {
+                if (!_viewModel.HasUnsavedChanges && placement == WindowPlacementController.Capture(this))
+                    break;
                 continue;
             }
 
-            break;
+            if (!ConfirmRetry()) break;
         }
+
+        _closeApproved = true;
+        Close();
     }
+
+    internal Func<bool> ConfirmRetry { get; init; } = () => MessageBox.Show(
+        "設定を保存できませんでした。もう一度保存しますか？\n\n「いいえ」を選ぶと、今回の変更を保存せず終了します。",
+        "vTool", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
 
     private void OnClosed(object? sender, EventArgs e)
     {

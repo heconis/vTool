@@ -23,6 +23,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VTool.Core.Tests", "tests\V
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VTool.Infrastructure.Tests", "tests\VTool.Infrastructure.Tests\VTool.Infrastructure.Tests.csproj", "{E866E15F-517A-4B0E-82AF-F1DEC836AA06}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VTool.App.Tests", "tests\VTool.App.Tests\VTool.App.Tests.csproj", "{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -117,6 +119,18 @@ Global
 		{E866E15F-517A-4B0E-82AF-F1DEC836AA06}.Release|x64.Build.0 = Release|Any CPU
 		{E866E15F-517A-4B0E-82AF-F1DEC836AA06}.Release|x86.ActiveCfg = Release|Any CPU
 		{E866E15F-517A-4B0E-82AF-F1DEC836AA06}.Release|x86.Build.0 = Release|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Debug|x64.Build.0 = Debug|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Debug|x86.Build.0 = Debug|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Release|Any CPU.Build.0 = Release|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Release|x64.ActiveCfg = Release|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Release|x64.Build.0 = Release|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Release|x86.ActiveCfg = Release|Any CPU
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -129,5 +143,6 @@ Global
 		{CFF16E72-BC30-4756-A350-DD3331830A85} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{0D669574-F551-4E98-8CAE-F38AFEA9F3CC} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{E866E15F-517A-4B0E-82AF-F1DEC836AA06} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{29C0080A-DFB9-479D-B0AB-C3FE594E7C03} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

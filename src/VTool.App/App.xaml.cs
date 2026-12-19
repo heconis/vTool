@@ -279,7 +279,11 @@ public partial class App : Application
             await ShowFirstRunSetupForExistingOutputAsync(outputWindow).ConfigureAwait(true);
         MainWindow = outputWindow;
         outputWindow.Show();
-        if (previousWindow is not null && previousWindow != outputWindow)
+        if (previousWindow is CharacterOutputWindow previousOutput)
+        {
+            previousOutput.CloseForReplacement();
+        }
+        else if (previousWindow is not null && previousWindow != outputWindow)
         {
             previousWindow.Close();
         }

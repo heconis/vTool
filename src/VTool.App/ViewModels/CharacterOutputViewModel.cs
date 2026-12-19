@@ -26,7 +26,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private readonly IAudioInputMonitor _audioInputMonitor;
     private readonly ApplicationSettingsRepository _applicationSettingsRepository;
-    private readonly ProfileRepository _profileRepository;
+    private readonly IProfileRepository _profileRepository;
     private readonly RollingFileLogger _logger;
     private readonly AppDataPaths _paths;
     private readonly ManagedImageImporter _imageImporter;
@@ -92,7 +92,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         string normalImagePath,
         IAudioInputMonitor audioInputMonitor,
         ApplicationSettingsRepository applicationSettingsRepository,
-        ProfileRepository profileRepository,
+        IProfileRepository profileRepository,
         AppDataPaths paths,
         ManagedImageImporter imageImporter,
         IApplicationUpdateService updateService,
@@ -879,7 +879,15 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 imported);
             if (!await ApplyProfileUpdateAsync(updated, cancellationToken).ConfigureAwait(true))
             {
-                TryDelete(imagePath);
+                if (!_profile.Assets.Any(asset => asset.AssetId == imported.AssetId))
+                {
+                    TryDelete(imagePath);
+                }
+                else
+                {
+                    _availableImagePaths[imported.AssetId] = imagePath;
+                    UpdateResolvedImage();
+                }
                 return false;
             }
 
@@ -935,8 +943,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _ = SaveProfileCoreAsync(CancellationToken.None);
     }
 
-    public Task<bool> RetrySaveAsync(CancellationToken cancellationToken = default) =>
-        SaveProfileCoreAsync(cancellationToken);
+    public async Task<bool> RetrySaveAsync(CancellationToken cancellationToken = default)
+    {
+        var profileSaved = await SaveProfileCoreAsync(cancellationToken).ConfigureAwait(true);
+        var settingsSaved = await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
+        return profileSaved && settingsSaved;
+    }
 
     public async Task SelectSettingsSectionAsync(
         SettingsSection section,
@@ -1181,26 +1193,29 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     public Task<bool> SaveAvatarAsync(CancellationToken cancellationToken = default) =>
         SaveProfileCoreAsync(cancellationToken);
 
-    public async Task<bool> SaveWindowPlacementAsync(
+    public Task<bool> SaveWindowPlacementAsync(
         WindowPlacement placement,
         CancellationToken cancellationToken = default)
+    {
+        UpdateWindowPlacement(placement);
+        return SaveSettingsCoreAsync(cancellationToken);
+    }
+
+    private void UpdateWindowPlacement(WindowPlacement placement)
     {
         if (placement != _applicationSettings.OutputWindow)
         {
             _applicationSettings = _applicationSettings with { OutputWindow = placement };
             _settingsRevision++;
         }
-
-        return await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
     }
 
-    public async Task<bool> SaveAllAsync(
+    public Task<bool> SaveAllAsync(
         WindowPlacement placement,
         CancellationToken cancellationToken = default)
     {
-        var profileSaved = await SaveProfileCoreAsync(cancellationToken).ConfigureAwait(true);
-        var settingsSaved = await SaveWindowPlacementAsync(placement, cancellationToken).ConfigureAwait(true);
-        return profileSaved && settingsSaved;
+        UpdateWindowPlacement(placement);
+        return RetrySaveAsync(cancellationToken);
     }
 
     public void Dispose()
@@ -1438,11 +1453,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private async Task SaveInactiveAudioSelectionAsync(CharacterProfile updated)
     {
         var previous = _profile;
+        var previousRevision = _profileRevision;
         _profile = updated;
         MarkProfileChanged();
         if (!await SaveProfileCoreAsync(CancellationToken.None).ConfigureAwait(true))
         {
-            RestoreProfileAfterFailedSave(previous);
+            RestoreProfileAfterFailedSave(previous, previousRevision);
             RefreshAudioSelectionState();
         }
     }
@@ -1450,6 +1466,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private async Task SwitchAndSaveAudioAsync(CharacterProfile updated, string failureMessage)
     {
         var previous = _profile;
+        var previousRevision = _profileRevision;
         OperationError = null;
         IsSwitchingAudio = true;
         VoiceStatus = "入力を切り替えています…";
@@ -1460,9 +1477,11 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             MarkProfileChanged();
             if (!await SaveProfileCoreAsync(CancellationToken.None).ConfigureAwait(true))
             {
-                RestoreProfileAfterFailedSave(previous);
-                TryRestoreAudio(previous);
-                OperationError = "設定を保存できなかったため、直前の音声入力へ戻しました。";
+                if (RestoreProfileAfterFailedSave(previous, previousRevision))
+                {
+                    TryRestoreAudio(previous);
+                    OperationError = "設定を保存できなかったため、直前の音声入力へ戻しました。";
+                }
                 return;
             }
 
@@ -1539,12 +1558,16 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void RestoreProfileAfterFailedSave(CharacterProfile previous)
+    private bool RestoreProfileAfterFailedSave(CharacterProfile previous, long previousRevision)
     {
+        // A later edit may depend on this one. Keep both pending for retry.
+        if (_profileRevision != previousRevision + 1) return false;
+
         _profile = previous;
-        _profileRevision = _savedProfileRevision;
-        _profileSaveFailed = false;
+        _profileRevision = previousRevision;
+        _profileSaveFailed = previousRevision != _savedProfileRevision;
         NotifySaveStateChanged();
+        return true;
     }
 
     private void RefreshAudioSelectionState()
@@ -1714,15 +1737,13 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         CancellationToken cancellationToken)
     {
         var previous = _profile;
+        var previousRevision = _profileRevision;
         _profile = updated;
         MarkProfileChanged();
         if (!await SaveProfileCoreAsync(cancellationToken).ConfigureAwait(true))
         {
-            _profile = previous;
-            _profileRevision = _savedProfileRevision;
-            _profileSaveFailed = false;
+            RestoreProfileAfterFailedSave(previous, previousRevision);
             OperationError = "設定を保存できませんでした。もう一度お試しください。";
-            NotifySaveStateChanged();
             RefreshExpressions();
             UpdateResolvedImage();
             return false;
