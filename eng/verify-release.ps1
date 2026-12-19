@@ -95,7 +95,7 @@ $releaseManifest = Get-Content -LiteralPath (
 $fullAsset = $releaseManifest.Assets |
     Where-Object { $_.Type -eq 'Full' -and $_.Version -eq $Version } |
     Select-Object -First 1
-if ($null -eq $fullAsset -or $fullAsset.FileName -ne $packageName) {
+if ($null -eq $fullAsset -or $fullAsset.PackageId -cne 'heconis.vTool' -or $fullAsset.FileName -cne $packageName) {
     throw "releases.win.json does not describe $packageName."
 }
 
@@ -104,6 +104,26 @@ $packageFile = Get-Item -LiteralPath $packagePath
 $packageHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash
 if ($fullAsset.Size -ne $packageFile.Length -or $fullAsset.SHA256 -ne $packageHash) {
     throw 'releases.win.json size or SHA-256 does not match the full package.'
+}
+
+$legacyHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA1).Hash
+$legacyLines = Get-Content -LiteralPath (Join-Path $resolvedReleaseDirectory 'RELEASES') -Encoding utf8
+if ($fullAsset.SHA1 -ne $legacyHash -or @($legacyLines) -notcontains "$legacyHash $packageName $($packageFile.Length)") {
+    throw 'RELEASES or manifest SHA-1 does not match the full package.'
+}
+
+$assets = Get-Content -LiteralPath (Join-Path $resolvedReleaseDirectory 'assets.win.json') -Raw -Encoding utf8 |
+    ConvertFrom-Json
+$expectedAssets = @{
+    Installer = 'heconis.vTool-win-Setup.exe'
+    Full = $packageName
+    Portable = 'heconis.vTool-win-Portable.zip'
+}
+foreach ($type in $expectedAssets.Keys) {
+    $entries = @($assets | Where-Object { $_.Type -ceq $type })
+    if ($entries.Count -ne 1 -or $entries[0].RelativeFileName -cne $expectedAssets[$type]) {
+        throw "Unexpected $type entry in assets.win.json."
+    }
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
