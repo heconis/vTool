@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -20,6 +21,12 @@ public partial class CharacterOutputWindow : Window
     private readonly DispatcherTimer _avatarSaveTimer;
     private readonly DispatcherTimer _windowSaveTimer;
     private Direct3DCharacterRenderer? _renderer;
+    private readonly FrameSchedule _frames = new();
+    private IntPtr _handle;
+    private (int Width, int Height) _clientSize;
+    internal long PresentedFrames => _renderer?.FrameCount ?? 0;
+    internal long LastPresentTimestamp { get; private set; }
+    internal string? RendererError => _renderer?.LastError;
     private GlobalHotkeyController? _hotkeys;
     private SettingsWindow? _settingsWindow;
     private Point _pointerStart;
@@ -64,6 +71,7 @@ public partial class CharacterOutputWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         var helper = new WindowInteropHelper(this);
+        _handle = helper.Handle;
         WindowStyleController.DisableMinimize(helper.Handle);
         HwndSource.FromHwnd(helper.Handle)?.AddHook(WindowMessageHook);
         _hotkeys = new GlobalHotkeyController(helper.Handle);
@@ -71,14 +79,13 @@ public partial class CharacterOutputWindow : Window
         try
         {
             _renderer = new Direct3DCharacterRenderer(helper.Handle, _viewModel.CharacterImage);
-            FallbackImage.Visibility = Visibility.Collapsed;
             ResizeRenderer();
         }
         catch (Exception exception)
         {
             _renderer?.Dispose();
             _renderer = null;
-            FallbackImage.Visibility = Visibility.Visible;
+            ShowFallbackImage();
             _viewModel.LogRendererFailure(exception);
         }
     }
@@ -125,8 +132,27 @@ public partial class CharacterOutputWindow : Window
     private void RenderFrame(object? sender, EventArgs e)
     {
         _viewModel.AdvanceAnimation();
+        PresentCurrentState();
+    }
+
+    private void PresentCurrentState()
+    {
+        if (_renderer is null) return;
         ResizeRenderer();
-        _renderer?.Render(_viewModel.CreateRenderState());
+        var state = _viewModel.CreateRenderState();
+        var now = Stopwatch.GetTimestamp();
+        if (!_frames.ShouldPresent(state, now)) return;
+
+        _renderer.Render(state);
+        if (_renderer.LastError is null)
+        {
+            LastPresentTimestamp = Stopwatch.GetTimestamp();
+            _frames.Presented(state, now);
+        }
+        else
+        {
+            _frames.Invalidate();
+        }
     }
 
     private void ResizeRenderer()
@@ -136,11 +162,13 @@ public partial class CharacterOutputWindow : Window
             return;
         }
 
-        var handle = new WindowInteropHelper(this).Handle;
-        if (handle != IntPtr.Zero
-            && WindowStyleController.TryGetClientSize(handle, out var width, out var height))
+        if (_handle != IntPtr.Zero
+            && WindowStyleController.TryGetClientSize(_handle, out var width, out var height)
+            && _clientSize != (width, height))
         {
             _renderer.Resize(width, height);
+            _clientSize = (width, height);
+            _frames.Invalidate();
         }
     }
 
@@ -340,6 +368,12 @@ public partial class CharacterOutputWindow : Window
 
     internal void ResumeHotkeysAfterCapture() => RebuildHotkeys();
 
+    private void ShowFallbackImage()
+    {
+        FallbackImage.Source = _viewModel.CharacterImage;
+        FallbackImage.Visibility = Visibility.Visible;
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(CharacterOutputViewModel.CharacterImage))
@@ -347,23 +381,28 @@ public partial class CharacterOutputWindow : Window
             return;
         }
 
-        var handle = new WindowInteropHelper(this).Handle;
         try
         {
             if (_renderer is null)
             {
-                FallbackImage.Visibility = Visibility.Visible;
+                ShowFallbackImage();
                 return;
             }
 
             _renderer.UpdateAvatarImage(_viewModel.CharacterImage);
-            FallbackImage.Visibility = Visibility.Collapsed;
-            ResizeRenderer();
+            _frames.Invalidate();
+            // Mouth and expression textures can arrive between WPF render ticks.
+            if (_loaded) PresentCurrentState();
+            if (FallbackImage.Source is not null)
+            {
+                FallbackImage.Visibility = Visibility.Collapsed;
+                FallbackImage.Source = null;
+            }
         }
         catch (Exception exception)
         {
             _viewModel.LogRendererFailure(exception);
-            FallbackImage.Visibility = Visibility.Visible;
+            ShowFallbackImage();
         }
     }
 
