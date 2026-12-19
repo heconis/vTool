@@ -25,13 +25,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     public event EventHandler? UpdateApplyRequested;
 
     private readonly IAudioInputMonitor _audioInputMonitor;
-    private readonly ApplicationSettingsRepository _applicationSettingsRepository;
-    private readonly IProfileRepository _profileRepository;
+    private readonly SettingsSaveCoordinator _saves;
     private readonly RollingFileLogger _logger;
     private readonly AppDataPaths _paths;
     private readonly ManagedImageImporter _imageImporter;
     private readonly IApplicationUpdateService _updateService;
-    private readonly SemaphoreSlim _saveGate = new(1, 1);
+
     private readonly bool _reducedMotion;
     private readonly Stopwatch _animationClock = Stopwatch.StartNew();
     private const int AvailableImageCacheCapacity = 8;
@@ -40,20 +39,11 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private readonly LinkedList<AssetId> _availableImageUsage = [];
     private readonly Dictionary<AssetId, string> _availableImagePaths = [];
     private readonly HashSet<string> _hotkeyRegistrationFailures = new(StringComparer.Ordinal);
-    private CharacterProfile _profile;
-    private CharacterProfile _lastSavedProfile;
-    private ApplicationSettings _applicationSettings;
-    private AvatarPlacement _avatar;
+
     private double _audioLevel;
     private double _reactionBrightness = 0.72;
     private double _reactionOffsetY;
-    private long _profileRevision;
-    private long _savedProfileRevision;
-    private long _settingsRevision;
-    private long _savedSettingsRevision;
-    private bool _profileSaveFailed;
-    private bool _settingsSaveFailed;
-    private bool _isSaving;
+
     private string? _operationError;
     private BitmapSource _characterImage;
     private string _imageFileName;
@@ -91,25 +81,22 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         ApplicationSettings applicationSettings,
         string normalImagePath,
         IAudioInputMonitor audioInputMonitor,
-        ApplicationSettingsRepository applicationSettingsRepository,
+        IApplicationSettingsRepository applicationSettingsRepository,
         IProfileRepository profileRepository,
         AppDataPaths paths,
         ManagedImageImporter imageImporter,
         IApplicationUpdateService updateService,
         RollingFileLogger logger)
     {
-        _profile = profile ?? throw new ArgumentNullException(nameof(profile));
-        _lastSavedProfile = profile;
-        _applicationSettings = applicationSettings ?? throw new ArgumentNullException(nameof(applicationSettings));
+        _saves = new SettingsSaveCoordinator(profile, applicationSettings, profileRepository, applicationSettingsRepository, logger);
+        _saves.StateChanged += NotifySaveStateChanged;
         _audioInputMonitor = audioInputMonitor ?? throw new ArgumentNullException(nameof(audioInputMonitor));
-        _applicationSettingsRepository = applicationSettingsRepository
-            ?? throw new ArgumentNullException(nameof(applicationSettingsRepository));
-        _profileRepository = profileRepository ?? throw new ArgumentNullException(nameof(profileRepository));
+
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         _imageImporter = imageImporter ?? throw new ArgumentNullException(nameof(imageImporter));
         _updateService = updateService ?? throw new ArgumentNullException(nameof(updateService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _avatar = profile.Display.Avatar;
+
         _reducedMotion = profile.Motion.ReducedMotion || !SystemParameters.ClientAreaAnimation;
         _reactionBrightness = profile.Motion.BrightnessEnabled
             ? AvatarReactionCalculator.Calculate(0, _reducedMotion).Brightness
@@ -250,30 +237,29 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             if (!SetProperty(ref _selectedExpression, value)
                 || value is null
                 || _suppressExpressionSelection
-                || value.ExpressionId == _profile.ActiveExpressionId)
+                || value.ExpressionId == _saves.Profile.ActiveExpressionId)
             {
                 return;
             }
 
-            _profile = ExpressionEditor.Select(_profile, value.ExpressionId);
-            MarkProfileChanged();
+            _saves.Profile = ExpressionEditor.Select(_saves.Profile, value.ExpressionId);
             NotifyExpressionDetailsChanged();
             UpdateResolvedImage();
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
     public bool CanDeleteExpression => Expressions.Count > 1;
 
     internal IEnumerable<HotkeyRegistration> HotkeyRegistrations =>
-        _profile.Expressions
+        _saves.Profile.Expressions
             .Where(item => item.Hotkey is not null)
             .Select(item => new HotkeyRegistration(
                 HotkeyTarget.ForExpression(item.ExpressionId),
                 item.Hotkey!))
-            .Concat(_profile.OpenSettingsHotkey is null
+            .Concat(_saves.Profile.OpenSettingsHotkey is null
                 ? []
-                : [new HotkeyRegistration(HotkeyTarget.ForSettings(), _profile.OpenSettingsHotkey)]);
+                : [new HotkeyRegistration(HotkeyTarget.ForSettings(), _saves.Profile.OpenSettingsHotkey)]);
 
     public string CurrentExpressionName => _selectedExpression?.Name ?? "通常";
 
@@ -415,19 +401,19 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public double SpeechThresholdPercent
     {
-        get => _profile.Audio.Thresholds.Small * 100;
+        get => _saves.Profile.Audio.Thresholds.Small * 100;
         set => SetManualThresholds(small: value / 100, standard: null, large: null);
     }
 
     public double StandardThresholdPercent
     {
-        get => _profile.Audio.Thresholds.Standard * 100;
+        get => _saves.Profile.Audio.Thresholds.Standard * 100;
         set => SetManualThresholds(small: null, standard: value / 100, large: null);
     }
 
     public double LargeThresholdPercent
     {
-        get => _profile.Audio.Thresholds.Large * 100;
+        get => _saves.Profile.Audio.Thresholds.Large * 100;
         set => SetManualThresholds(small: null, standard: null, large: value / 100);
     }
 
@@ -447,23 +433,13 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _thresholdCalibrationStatus, value);
     }
 
-    public string ThresholdModeText => _profile.Audio.AutomaticThreshold
+    public string ThresholdModeText => _saves.Profile.Audio.AutomaticThreshold
         ? "自動調整した値を使用中"
         : "手動で設定した値を使用中";
 
-    public bool IsSaving
-    {
-        get => _isSaving;
-        private set
-        {
-            if (SetProperty(ref _isSaving, value))
-            {
-                OnPropertyChanged(nameof(SaveStatusText));
-            }
-        }
-    }
+    public bool IsSaving => _saves.IsSaving;
 
-    public bool HasSaveError => _profileSaveFailed || _settingsSaveFailed;
+    public bool HasSaveError => _saves.HasSaveError;
 
     public bool HasOperationError => OperationError is not null;
 
@@ -485,162 +461,152 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
     }
 
-    public WindowPlacement InitialWindowPlacement => _applicationSettings.OutputWindow;
+    public WindowPlacement InitialWindowPlacement => _saves.Settings.OutputWindow;
 
-    public SettingsSection InitialSettingsSection => _applicationSettings.SettingsWindow.LastSection;
+    public SettingsSection InitialSettingsSection => _saves.Settings.SettingsWindow.LastSection;
 
-    public AvatarPlacement Avatar => _avatar;
+    public AvatarPlacement Avatar => _saves.Profile.Display.Avatar;
 
-    public bool HasUnsavedChanges => _profileSaveFailed
-        || _settingsSaveFailed
-        || _profileRevision != _savedProfileRevision
-        || _settingsRevision != _savedSettingsRevision;
+    public bool HasUnsavedChanges => _saves.HasUnsavedChanges;
 
     public bool IsTransparentBackground
     {
-        get => _profile.Display.BackgroundMode == BackgroundMode.Transparent;
+        get => _saves.Profile.Display.BackgroundMode == BackgroundMode.Transparent;
         set
         {
             var mode = value ? BackgroundMode.Transparent : BackgroundMode.Solid;
-            if (_profile.Display.BackgroundMode == mode)
+            if (_saves.Profile.Display.BackgroundMode == mode)
             {
                 return;
             }
 
-            _profile = _profile with
+            _saves.Profile = _saves.Profile with
             {
-                Display = _profile.Display with { BackgroundMode = mode },
+                Display = _saves.Profile.Display with { BackgroundMode = mode },
             };
-            MarkProfileChanged();
             OnPropertyChanged();
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
-    public string BackgroundColor => _profile.Display.BackgroundColor;
+    public string BackgroundColor => _saves.Profile.Display.BackgroundColor;
 
     public bool IsBrightnessEnabled
     {
-        get => _profile.Motion.BrightnessEnabled;
+        get => _saves.Profile.Motion.BrightnessEnabled;
         set
         {
-            if (_profile.Motion.BrightnessEnabled == value)
+            if (_saves.Profile.Motion.BrightnessEnabled == value)
             {
                 return;
             }
 
-            _profile = _profile with { Motion = _profile.Motion with { BrightnessEnabled = value } };
+            _saves.Profile = _saves.Profile with { Motion = _saves.Profile.Motion with { BrightnessEnabled = value } };
             _reactionBrightness = value
                 ? AvatarReactionCalculator.Calculate(AudioLevel, _reducedMotion).Brightness
                 : 1;
-            MarkProfileChanged();
             OnPropertyChanged();
             OnPropertyChanged(nameof(PreviewDimOpacity));
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
     public bool IsJumpEnabled
     {
-        get => _profile.Motion.JumpEnabled;
+        get => _saves.Profile.Motion.JumpEnabled;
         set
         {
-            if (_profile.Motion.JumpEnabled == value)
+            if (_saves.Profile.Motion.JumpEnabled == value)
             {
                 return;
             }
 
-            _profile = _profile with { Motion = _profile.Motion with { JumpEnabled = value } };
-            MarkProfileChanged();
+            _saves.Profile = _saves.Profile with { Motion = _saves.Profile.Motion with { JumpEnabled = value } };
             OnPropertyChanged();
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
     public bool IsBlinkEnabled
     {
-        get => _profile.Motion.BlinkEnabled;
+        get => _saves.Profile.Motion.BlinkEnabled;
         set
         {
-            if (_profile.Motion.BlinkEnabled == value)
+            if (_saves.Profile.Motion.BlinkEnabled == value)
             {
                 return;
             }
 
-            _profile = _profile with { Motion = _profile.Motion with { BlinkEnabled = value } };
-            MarkProfileChanged();
+            _saves.Profile = _saves.Profile with { Motion = _saves.Profile.Motion with { BlinkEnabled = value } };
             OnPropertyChanged();
             UpdateResolvedImage();
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
     public bool IsBreathingEnabled
     {
-        get => _profile.Motion.BreathingEnabled;
+        get => _saves.Profile.Motion.BreathingEnabled;
         set
         {
-            if (_profile.Motion.BreathingEnabled == value)
+            if (_saves.Profile.Motion.BreathingEnabled == value)
             {
                 return;
             }
 
-            _profile = _profile with { Motion = _profile.Motion with { BreathingEnabled = value } };
-            MarkProfileChanged();
+            _saves.Profile = _saves.Profile with { Motion = _saves.Profile.Motion with { BreathingEnabled = value } };
             OnPropertyChanged();
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
     public int BlinkFrequencyIndex
     {
-        get => (int)_profile.Motion.BlinkFrequency;
+        get => (int)_saves.Profile.Motion.BlinkFrequency;
         set
         {
             if (!Enum.IsDefined(typeof(Frequency), value)
-                || _profile.Motion.BlinkFrequency == (Frequency)value)
+                || _saves.Profile.Motion.BlinkFrequency == (Frequency)value)
             {
                 return;
             }
 
-            _profile = _profile with { Motion = _profile.Motion with { BlinkFrequency = (Frequency)value } };
-            MarkProfileChanged();
+            _saves.Profile = _saves.Profile with { Motion = _saves.Profile.Motion with { BlinkFrequency = (Frequency)value } };
             OnPropertyChanged();
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
     public int BreathingStrengthIndex
     {
-        get => (int)_profile.Motion.BreathingStrength;
+        get => (int)_saves.Profile.Motion.BreathingStrength;
         set
         {
             if (!Enum.IsDefined(typeof(Strength), value)
-                || _profile.Motion.BreathingStrength == (Strength)value)
+                || _saves.Profile.Motion.BreathingStrength == (Strength)value)
             {
                 return;
             }
 
-            _profile = _profile with { Motion = _profile.Motion with { BreathingStrength = (Strength)value } };
-            MarkProfileChanged();
+            _saves.Profile = _saves.Profile with { Motion = _saves.Profile.Motion with { BreathingStrength = (Strength)value } };
             OnPropertyChanged();
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
     public bool IsAvatarLocked
     {
-        get => _avatar.Locked;
+        get => Avatar.Locked;
         set
         {
-            if (_avatar.Locked == value)
+            if (Avatar.Locked == value)
             {
                 return;
             }
 
-            UpdateAvatar(_avatar with { Locked = value });
+            UpdateAvatar(Avatar with { Locked = value });
             OnPropertyChanged();
-            _ = SaveProfileCoreAsync(CancellationToken.None);
+            _ = _saves.SaveProfileAsync(CancellationToken.None);
         }
     }
 
@@ -648,7 +614,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     {
         try
         {
-            StartConfiguredAudio(_profile);
+            StartConfiguredAudio(_saves.Profile);
         }
         catch (Exception exception)
         {
@@ -665,9 +631,9 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             var microphones = _audioInputMonitor.GetActiveCaptureDevices();
             var playbackDevices = _audioInputMonitor.GetActiveRenderDevices();
             var applicationSources = _audioInputMonitor.GetActiveApplicationAudioSources().ToList();
-            var selectedMicrophone = ResolveSelectedEndpoint(microphones, _profile.Audio.Microphone);
-            var selectedPlayback = ResolveSelectedEndpoint(playbackDevices, _profile.Audio.Loopback);
-            var selectedApplication = ResolveSelectedApplication(applicationSources, _profile.Audio.Application);
+            var selectedMicrophone = ResolveSelectedEndpoint(microphones, _saves.Profile.Audio.Microphone);
+            var selectedPlayback = ResolveSelectedEndpoint(playbackDevices, _saves.Profile.Audio.Loopback);
+            var selectedApplication = ResolveSelectedApplication(applicationSources, _saves.Profile.Audio.Application);
             if (selectedApplication is not null
                 && applicationSources.All(source => !string.Equals(
                     source.Identity,
@@ -699,7 +665,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             SelectedMicrophone = selectedMicrophone;
             SelectedPlaybackDevice = selectedPlayback;
             SelectedApplicationAudioSource = selectedApplication;
-            AudioModeIndex = ToAudioModeIndex(_profile.Audio.Mode);
+            AudioModeIndex = ToAudioModeIndex(_saves.Profile.Audio.Mode);
             _suppressMicrophoneSelection = false;
             _suppressAudioSelection = false;
             OperationError = IsMicrophoneMode && microphones.Count == 0
@@ -770,13 +736,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            _profile = AudioSettingsEditor.SetThresholds(
-                _profile,
+            _saves.Profile = AudioSettingsEditor.SetThresholds(
+                _saves.Profile,
                 thresholds,
                 automatic: true);
-            MarkProfileChanged();
             NotifyThresholdsChanged();
-            await SaveProfileCoreAsync(token).ConfigureAwait(true);
+            await _saves.SaveProfileAsync(token).ConfigureAwait(true);
             ThresholdCalibrationStatus = "自動調整が完了しました";
         }
         catch (OperationCanceledException)
@@ -804,7 +769,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         {
             OperationError = null;
             return await ApplyProfileUpdateAsync(
-                ExpressionEditor.Add(_profile, name),
+                ExpressionEditor.Add(_saves.Profile, name),
                 cancellationToken).ConfigureAwait(true);
         }
         catch (ArgumentException)
@@ -827,7 +792,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         {
             OperationError = null;
             return await ApplyProfileUpdateAsync(
-                ExpressionEditor.Rename(_profile, _selectedExpression.ExpressionId, name),
+                ExpressionEditor.Rename(_saves.Profile, _selectedExpression.ExpressionId, name),
                 cancellationToken).ConfigureAwait(true);
         }
         catch (ArgumentException)
@@ -841,7 +806,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _selectedExpression is null || !CanDeleteExpression
             ? Task.FromResult(false)
             : ApplyProfileUpdateAsync(
-                ExpressionEditor.Delete(_profile, _selectedExpression.ExpressionId),
+                ExpressionEditor.Delete(_saves.Profile, _selectedExpression.ExpressionId),
                 cancellationToken);
 
     public Task<bool> MoveSelectedExpressionAsync(
@@ -849,7 +814,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         CancellationToken cancellationToken = default) => _selectedExpression is null
             ? Task.FromResult(false)
             : ApplyProfileUpdateAsync(
-                ExpressionEditor.Move(_profile, _selectedExpression.ExpressionId, direction),
+                ExpressionEditor.Move(_saves.Profile, _selectedExpression.ExpressionId, direction),
                 cancellationToken);
 
     public async Task<bool> AssignExpressionImageAsync(
@@ -865,21 +830,21 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         OperationError = null;
         try
         {
-            var profileDirectory = _paths.GetProfileDirectory(_profile.ProfileId);
+            var profileDirectory = _paths.GetProfileDirectory(_saves.Profile.ProfileId);
             var imported = await _imageImporter.ImportAsync(
                 sourcePath,
-                _paths.GetProfileAssetsDirectory(_profile.ProfileId),
+                _paths.GetProfileAssetsDirectory(_saves.Profile.ProfileId),
                 cancellationToken).ConfigureAwait(true);
             var imagePath = _paths.ResolveContainedRelativePath(profileDirectory, imported.RelativePath);
             var replacement = BitmapLoader.Load(imagePath);
             var updated = ExpressionEditor.AssignImage(
-                _profile,
+                _saves.Profile,
                 _selectedExpression.ExpressionId,
                 role,
                 imported);
             if (!await ApplyProfileUpdateAsync(updated, cancellationToken).ConfigureAwait(true))
             {
-                if (!_profile.Assets.Any(asset => asset.AssetId == imported.AssetId))
+                if (!_saves.Profile.Assets.Any(asset => asset.AssetId == imported.AssetId))
                 {
                     TryDelete(imagePath);
                 }
@@ -926,46 +891,39 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         CancellationToken cancellationToken = default) => _selectedExpression is null
             ? Task.FromResult(false)
             : ApplyProfileUpdateAsync(
-                ExpressionEditor.ClearImage(_profile, _selectedExpression.ExpressionId, role),
+                ExpressionEditor.ClearImage(_saves.Profile, _selectedExpression.ExpressionId, role),
                 cancellationToken);
 
     public void SetBackgroundColor(byte red, byte green, byte blue)
     {
         var color = QuickSettingsEditor.CreateOpaqueColor(red, green, blue);
-        if (_profile.Display.BackgroundColor == color)
+        if (_saves.Profile.Display.BackgroundColor == color)
         {
             return;
         }
 
-        _profile = _profile with { Display = _profile.Display with { BackgroundColor = color } };
-        MarkProfileChanged();
+        _saves.Profile = _saves.Profile with { Display = _saves.Profile.Display with { BackgroundColor = color } };
         OnPropertyChanged(nameof(BackgroundColor));
-        _ = SaveProfileCoreAsync(CancellationToken.None);
+        _ = _saves.SaveProfileAsync(CancellationToken.None);
     }
 
-    public async Task<bool> RetrySaveAsync(CancellationToken cancellationToken = default)
-    {
-        var profileSaved = await SaveProfileCoreAsync(cancellationToken).ConfigureAwait(true);
-        var settingsSaved = await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
-        return profileSaved && settingsSaved;
-    }
+    public Task<bool> RetrySaveAsync(CancellationToken cancellationToken = default) =>
+        _saves.SaveAllAsync(cancellationToken);
 
     public async Task SelectSettingsSectionAsync(
         SettingsSection section,
         CancellationToken cancellationToken = default)
     {
-        if (_applicationSettings.SettingsWindow.LastSection == section)
+        if (_saves.Settings.SettingsWindow.LastSection == section)
         {
             return;
         }
 
-        _applicationSettings = _applicationSettings with
+        _saves.Settings = _saves.Settings with
         {
-            SettingsWindow = _applicationSettings.SettingsWindow with { LastSection = section },
+            SettingsWindow = _saves.Settings.SettingsWindow with { LastSection = section },
         };
-        _settingsRevision++;
-        NotifySaveStateChanged();
-        await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
+        await _saves.SaveSettingsAsync(cancellationToken).ConfigureAwait(true);
     }
 
     public async Task InitializeUpdatesAsync(CancellationToken cancellationToken = default)
@@ -992,8 +950,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _updateCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
-            if (!await SaveProfileCoreAsync(_updateCancellation.Token).ConfigureAwait(true)
-                || !await SaveSettingsCoreAsync(_updateCancellation.Token).ConfigureAwait(true))
+            if (!await _saves.SaveProfileAsync(_updateCancellation.Token).ConfigureAwait(true)
+                || !await _saves.SaveSettingsAsync(_updateCancellation.Token).ConfigureAwait(true))
             {
                 UpdateStatusText = "設定を保存できなかったため、アップデートを開始しませんでした";
                 return;
@@ -1007,16 +965,15 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             await _updateService.DownloadAsync(progress, _updateCancellation.Token).ConfigureAwait(true);
             UpdateProgress = 100;
             UpdateStatusText = "再起動してアップデートします";
-            _applicationSettings = _applicationSettings with
+            _saves.Settings = _saves.Settings with
             {
-                Update = _applicationSettings.Update with
+                Update = _saves.Settings.Update with
                 {
                     PendingTargetVersion = targetVersion,
                     LastResult = "applying",
                 },
             };
-            _settingsRevision++;
-            if (!await SaveSettingsCoreAsync(_updateCancellation.Token).ConfigureAwait(true))
+            if (!await _saves.SaveSettingsAsync(_updateCancellation.Token).ConfigureAwait(true))
             {
                 UpdateStatusText = "設定を保存できなかったため、アップデートを開始しませんでした";
                 return;
@@ -1088,8 +1045,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         try
         {
             var updated = targetId == HotkeyBindingItem.SettingsTargetId
-                ? HotkeyEditor.AssignOpenSettings(_profile, hotkey)
-                : HotkeyEditor.AssignExpression(_profile, ParseExpressionTarget(targetId), hotkey);
+                ? HotkeyEditor.AssignOpenSettings(_saves.Profile, hotkey)
+                : HotkeyEditor.AssignExpression(_saves.Profile, ParseExpressionTarget(targetId), hotkey);
             return await ApplyProfileUpdateAsync(updated, cancellationToken).ConfigureAwait(true);
         }
         catch (HotkeyConflictException exception)
@@ -1109,13 +1066,13 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         CancellationToken cancellationToken = default)
     {
         var updated = targetId == HotkeyBindingItem.SettingsTargetId
-            ? HotkeyEditor.AssignOpenSettings(_profile, null)
-            : HotkeyEditor.AssignExpression(_profile, ParseExpressionTarget(targetId), null);
+            ? HotkeyEditor.AssignOpenSettings(_saves.Profile, null)
+            : HotkeyEditor.AssignExpression(_saves.Profile, ParseExpressionTarget(targetId), null);
         return ApplyProfileUpdateAsync(updated, cancellationToken);
     }
 
     public Task<bool> ClearAllHotkeysAsync(CancellationToken cancellationToken = default) =>
-        ApplyProfileUpdateAsync(HotkeyEditor.ClearAll(_profile), cancellationToken);
+        ApplyProfileUpdateAsync(HotkeyEditor.ClearAll(_saves.Profile), cancellationToken);
 
     public void SelectExpressionFromHotkey(ExpressionId expressionId)
     {
@@ -1128,8 +1085,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     internal CharacterRenderState CreateRenderState()
     {
-        var renderProfile = _profileSaveFailed ? _lastSavedProfile : _profile;
-        var renderAvatar = _profileSaveFailed ? _lastSavedProfile.Display.Avatar : _avatar;
+        var renderProfile = _saves.RenderProfile;
+        var renderAvatar = _saves.RenderProfile.Display.Avatar;
         var background = ParseColor(renderProfile.Display.BackgroundColor);
         return new CharacterRenderState(
             (float)renderAvatar.Scale,
@@ -1143,7 +1100,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public void AdvanceAnimation()
     {
-        var motion = (_profileSaveFailed ? _lastSavedProfile : _profile).Motion;
+        var motion = (_saves.RenderProfile).Motion;
         var elapsed = _animationClock.Elapsed;
         var blinking = AvatarAnimationCalculator.IsBlinking(
             elapsed,
@@ -1165,48 +1122,47 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public void MoveAvatar(double normalizedX, double normalizedY)
     {
-        if (_avatar.Locked)
+        if (Avatar.Locked)
         {
             return;
         }
 
-        var next = OutputInteractionCalculator.Move(_avatar, normalizedX, normalizedY);
+        var next = OutputInteractionCalculator.Move(Avatar, normalizedX, normalizedY);
         UpdateAvatar(next);
     }
 
     public void ScaleAvatar(double wheelNotches)
     {
-        if (_avatar.Locked)
+        if (Avatar.Locked)
         {
             return;
         }
 
-        UpdateAvatar(OutputInteractionCalculator.Scale(_avatar, wheelNotches));
+        UpdateAvatar(OutputInteractionCalculator.Scale(Avatar, wheelNotches));
     }
 
     public void ResetAvatarPlacement()
     {
-        UpdateAvatar(new AvatarPlacement { Locked = _avatar.Locked });
-        _ = SaveProfileCoreAsync(CancellationToken.None);
+        UpdateAvatar(new AvatarPlacement { Locked = Avatar.Locked });
+        _ = _saves.SaveProfileAsync(CancellationToken.None);
     }
 
     public Task<bool> SaveAvatarAsync(CancellationToken cancellationToken = default) =>
-        SaveProfileCoreAsync(cancellationToken);
+        _saves.SaveProfileAsync(cancellationToken);
 
     public Task<bool> SaveWindowPlacementAsync(
         WindowPlacement placement,
         CancellationToken cancellationToken = default)
     {
         UpdateWindowPlacement(placement);
-        return SaveSettingsCoreAsync(cancellationToken);
+        return _saves.SaveSettingsAsync(cancellationToken);
     }
 
     private void UpdateWindowPlacement(WindowPlacement placement)
     {
-        if (placement != _applicationSettings.OutputWindow)
+        if (placement != _saves.Settings.OutputWindow)
         {
-            _applicationSettings = _applicationSettings with { OutputWindow = placement };
-            _settingsRevision++;
+            _saves.Settings = _saves.Settings with { OutputWindow = placement };
         }
     }
 
@@ -1226,6 +1182,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        _saves.StateChanged -= NotifySaveStateChanged;
         _calibrationCancellation?.Cancel();
         _calibrationCancellation?.Dispose();
         _updateCancellation?.Cancel();
@@ -1237,92 +1194,13 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private void UpdateAvatar(AvatarPlacement next)
     {
-        if (next == _avatar)
+        if (next == Avatar)
         {
             return;
         }
 
-        _avatar = next;
-        MarkProfileChanged();
+        _saves.Profile = _saves.Profile with { Display = _saves.Profile.Display with { Avatar = next } };
         OnPropertyChanged(nameof(Avatar));
-    }
-
-    private async Task<bool> SaveProfileCoreAsync(CancellationToken cancellationToken)
-    {
-        await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(true);
-        try
-        {
-            if (_profileRevision == _savedProfileRevision)
-            {
-                return !_profileSaveFailed;
-            }
-
-            IsSaving = true;
-            var revision = _profileRevision;
-            var now = DateTimeOffset.UtcNow;
-            var updated = _profile with
-            {
-                UpdatedAtUtc = now,
-                Display = _profile.Display with { Avatar = _avatar },
-            };
-            await _profileRepository.SaveAsync(updated, cancellationToken).ConfigureAwait(true);
-            if (_profileRevision == revision)
-            {
-                _profile = updated;
-            }
-
-            _lastSavedProfile = updated;
-            _savedProfileRevision = revision;
-            _profileSaveFailed = false;
-            NotifySaveStateChanged();
-            return true;
-        }
-        catch (Exception exception)
-        {
-            _profileSaveFailed = true;
-            _logger.Error("output.profileSaveFailed", "Could not save avatar placement.", exception);
-            NotifySaveStateChanged();
-            return false;
-        }
-        finally
-        {
-            IsSaving = false;
-            _saveGate.Release();
-        }
-    }
-
-    private async Task<bool> SaveSettingsCoreAsync(CancellationToken cancellationToken)
-    {
-        await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(true);
-        try
-        {
-            if (_settingsRevision == _savedSettingsRevision)
-            {
-                return !_settingsSaveFailed;
-            }
-
-            IsSaving = true;
-            var revision = _settingsRevision;
-            await _applicationSettingsRepository.SaveAsync(
-                _applicationSettings,
-                cancellationToken).ConfigureAwait(true);
-            _savedSettingsRevision = revision;
-            _settingsSaveFailed = false;
-            NotifySaveStateChanged();
-            return true;
-        }
-        catch (Exception exception)
-        {
-            _settingsSaveFailed = true;
-            _logger.Error("output.windowSaveFailed", "Could not save output window placement.", exception);
-            NotifySaveStateChanged();
-            return false;
-        }
-        finally
-        {
-            IsSaving = false;
-            _saveGate.Release();
-        }
     }
 
     private void OnAudioLevelChanged(object? sender, double level)
@@ -1337,12 +1215,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
             AudioLevel = level >= AudioLevel ? level : Math.Max(level, AudioLevel * 0.72);
             var reaction = AvatarReactionCalculator.Calculate(AudioLevel, _reducedMotion);
-            var motion = (_profileSaveFailed ? _lastSavedProfile : _profile).Motion;
+            var motion = (_saves.RenderProfile).Motion;
             _reactionBrightness = motion.BrightnessEnabled ? reaction.Brightness : 1;
             _reactionOffsetY = motion.JumpEnabled ? reaction.OffsetY : 0;
             if (!IsSwitchingAudio)
             {
-                VoiceStatus = _profile.Audio.Mode switch
+                VoiceStatus = _saves.Profile.Audio.Mode switch
                 {
                     AudioMode.Loopback => reaction.VoiceDetected
                         ? "音を検出しました"
@@ -1355,7 +1233,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                     _ => reaction.VoiceDetected ? "声を検出しました" : "待機中",
                 };
             }
-            var pose = VoicePoseClassifier.Classify(AudioLevel, _profile.Audio.Thresholds, _mouthPose);
+            var pose = VoicePoseClassifier.Classify(AudioLevel, _saves.Profile.Audio.Thresholds, _mouthPose);
             if (_mouthPose != pose)
             {
                 _mouthPose = pose;
@@ -1371,7 +1249,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     {
         _ = Application.Current.Dispatcher.BeginInvoke(() =>
         {
-            if (_disposed || _profile.Audio.Mode != AudioMode.Application || IsSwitchingAudio)
+            if (_disposed || _saves.Profile.Audio.Mode != AudioMode.Application || IsSwitchingAudio)
             {
                 return;
             }
@@ -1384,20 +1262,14 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     }
 
     private string SelectedApplicationDisplayName =>
-        _profile.Audio.Application.DisplayName
-        ?? _profile.Audio.Application.Identity
+        _saves.Profile.Audio.Application.DisplayName
+        ?? _saves.Profile.Audio.Application.Identity
         ?? "選んだアプリ";
-
-    private void MarkProfileChanged()
-    {
-        _profileRevision++;
-        NotifySaveStateChanged();
-    }
 
     private async Task ChangeMicrophoneAsync(AudioInputDevice? microphone)
     {
-        var updated = AudioSettingsEditor.SelectMicrophone(_profile, microphone);
-        if (_profile.Audio.Mode == AudioMode.Microphone)
+        var updated = AudioSettingsEditor.SelectMicrophone(_saves.Profile, microphone);
+        if (_saves.Profile.Audio.Mode == AudioMode.Microphone)
         {
             await SwitchAndSaveAudioAsync(
                 updated,
@@ -1410,8 +1282,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private async Task ChangePlaybackDeviceAsync(AudioInputDevice? playbackDevice)
     {
-        var updated = AudioSettingsEditor.SelectLoopback(_profile, playbackDevice);
-        if (_profile.Audio.Mode == AudioMode.Loopback)
+        var updated = AudioSettingsEditor.SelectLoopback(_saves.Profile, playbackDevice);
+        if (_saves.Profile.Audio.Mode == AudioMode.Loopback)
         {
             await SwitchAndSaveAudioAsync(
                 updated,
@@ -1424,7 +1296,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private async Task ChangeApplicationAudioSourceAsync(ApplicationAudioSource? source)
     {
-        var updated = AudioSettingsEditor.SelectApplication(_profile, source);
+        var updated = AudioSettingsEditor.SelectApplication(_saves.Profile, source);
         if (AudioModeIndex == 2 && source is not null)
         {
             updated = AudioSettingsEditor.SelectMode(updated, AudioMode.Application);
@@ -1439,7 +1311,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private async Task ChangeAudioModeAsync(AudioMode mode)
     {
-        var updated = AudioSettingsEditor.SelectMode(_profile, mode);
+        var updated = AudioSettingsEditor.SelectMode(_saves.Profile, mode);
         await SwitchAndSaveAudioAsync(
             updated,
             mode switch
@@ -1452,32 +1324,30 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private async Task SaveInactiveAudioSelectionAsync(CharacterProfile updated)
     {
-        var previous = _profile;
-        var previousRevision = _profileRevision;
-        _profile = updated;
-        MarkProfileChanged();
-        if (!await SaveProfileCoreAsync(CancellationToken.None).ConfigureAwait(true))
+        var previous = _saves.Profile;
+        var previousRevision = _saves.ProfileRevision;
+        _saves.Profile = updated;
+        if (!await _saves.SaveProfileAsync(CancellationToken.None).ConfigureAwait(true))
         {
-            RestoreProfileAfterFailedSave(previous, previousRevision);
+            _saves.RestoreProfileAfterFailedSave(previous, previousRevision);
             RefreshAudioSelectionState();
         }
     }
 
     private async Task SwitchAndSaveAudioAsync(CharacterProfile updated, string failureMessage)
     {
-        var previous = _profile;
-        var previousRevision = _profileRevision;
+        var previous = _saves.Profile;
+        var previousRevision = _saves.ProfileRevision;
         OperationError = null;
         IsSwitchingAudio = true;
         VoiceStatus = "入力を切り替えています…";
         try
         {
             StartConfiguredAudio(updated);
-            _profile = updated;
-            MarkProfileChanged();
-            if (!await SaveProfileCoreAsync(CancellationToken.None).ConfigureAwait(true))
+            _saves.Profile = updated;
+            if (!await _saves.SaveProfileAsync(CancellationToken.None).ConfigureAwait(true))
             {
-                if (RestoreProfileAfterFailedSave(previous, previousRevision))
+                if (_saves.RestoreProfileAfterFailedSave(previous, previousRevision))
                 {
                     TryRestoreAudio(previous);
                     OperationError = "設定を保存できなかったため、直前の音声入力へ戻しました。";
@@ -1494,7 +1364,6 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception)
         {
-            _profile = previous;
             OperationError = failureMessage;
             _logger.Error("settings.audioChangeFailed", "Could not change audio input.", exception);
         }
@@ -1558,28 +1427,16 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool RestoreProfileAfterFailedSave(CharacterProfile previous, long previousRevision)
-    {
-        // A later edit may depend on this one. Keep both pending for retry.
-        if (_profileRevision != previousRevision + 1) return false;
-
-        _profile = previous;
-        _profileRevision = previousRevision;
-        _profileSaveFailed = previousRevision != _savedProfileRevision;
-        NotifySaveStateChanged();
-        return true;
-    }
-
     private void RefreshAudioSelectionState()
     {
         _suppressMicrophoneSelection = true;
         _suppressAudioSelection = true;
-        SelectedMicrophone = ResolveSelectedEndpoint(Microphones, _profile.Audio.Microphone);
-        SelectedPlaybackDevice = ResolveSelectedEndpoint(PlaybackDevices, _profile.Audio.Loopback);
+        SelectedMicrophone = ResolveSelectedEndpoint(Microphones, _saves.Profile.Audio.Microphone);
+        SelectedPlaybackDevice = ResolveSelectedEndpoint(PlaybackDevices, _saves.Profile.Audio.Loopback);
         SelectedApplicationAudioSource = ResolveSelectedApplication(
             ApplicationAudioSources,
-            _profile.Audio.Application);
-        AudioModeIndex = ToAudioModeIndex(_profile.Audio.Mode);
+            _saves.Profile.Audio.Application);
+        AudioModeIndex = ToAudioModeIndex(_saves.Profile.Audio.Mode);
         _suppressMicrophoneSelection = false;
         _suppressAudioSelection = false;
         OnPropertyChanged(nameof(IsMicrophoneMode));
@@ -1591,6 +1448,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private void NotifySaveStateChanged()
     {
+        OnPropertyChanged(nameof(IsSaving));
         OnPropertyChanged(nameof(HasUnsavedChanges));
         OnPropertyChanged(nameof(HasSaveError));
         OnPropertyChanged(nameof(SaveStatusText));
@@ -1598,7 +1456,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private void RestorePersistedUpdateState()
     {
-        UpdateStatusText = _applicationSettings.Update.LastResult switch
+        UpdateStatusText = _saves.Settings.Update.LastResult switch
         {
             "updated" => "アップデートが完了しました",
             "apply-failed" => "アップデートできませんでした。現在のバージョンで動作しています。",
@@ -1611,7 +1469,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private async Task ReconcilePendingUpdateAsync(CancellationToken cancellationToken)
     {
-        var pending = _applicationSettings.Update.PendingTargetVersion;
+        var pending = _saves.Settings.Update.PendingTargetVersion;
         if (string.IsNullOrWhiteSpace(pending))
         {
             return;
@@ -1621,19 +1479,18 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             NormalizeVersion(pending),
             NormalizeVersion(_updateService.CurrentVersion),
             StringComparison.OrdinalIgnoreCase);
-        _applicationSettings = _applicationSettings with
+        _saves.Settings = _saves.Settings with
         {
-            Update = _applicationSettings.Update with
+            Update = _saves.Settings.Update with
             {
                 PendingTargetVersion = null,
                 LastResult = succeeded ? "updated" : "apply-failed",
             },
         };
-        _settingsRevision++;
         UpdateStatusText = succeeded
             ? $"v{_updateService.CurrentVersion}へのアップデートが完了しました"
             : "アップデートできませんでした。現在のバージョンで動作しています。";
-        await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
+        await _saves.SaveSettingsAsync(cancellationToken).ConfigureAwait(true);
     }
 
     private async Task CheckForUpdatesAsync(
@@ -1665,17 +1522,16 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 ApplicationUpdateAvailability.NotInstalled => "インストール版でアップデートを確認できます",
                 _ => throw new ArgumentOutOfRangeException(),
             };
-            _applicationSettings = _applicationSettings with
+            _saves.Settings = _saves.Settings with
             {
-                Update = _applicationSettings.Update with
+                Update = _saves.Settings.Update with
                 {
                     LastCheckedAtUtc = DateTimeOffset.UtcNow,
                     PendingTargetVersion = null,
                     LastResult = resultCode,
                 },
             };
-            _settingsRevision++;
-            await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
+            await _saves.SaveSettingsAsync(cancellationToken).ConfigureAwait(true);
             NotifyUpdateDetailsChanged();
             if (notifyWhenAvailable
                 && _lastUpdateCheck.Availability == ApplicationUpdateAvailability.Available)
@@ -1702,16 +1558,15 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private async Task SaveUpdateResultAsync(string result, CancellationToken cancellationToken)
     {
-        _applicationSettings = _applicationSettings with
+        _saves.Settings = _saves.Settings with
         {
-            Update = _applicationSettings.Update with
+            Update = _saves.Settings.Update with
             {
                 LastCheckedAtUtc = DateTimeOffset.UtcNow,
                 LastResult = result,
             },
         };
-        _settingsRevision++;
-        await SaveSettingsCoreAsync(cancellationToken).ConfigureAwait(true);
+        await _saves.SaveSettingsAsync(cancellationToken).ConfigureAwait(true);
     }
 
     private void NotifyUpdateDetailsChanged()
@@ -1736,13 +1591,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         CharacterProfile updated,
         CancellationToken cancellationToken)
     {
-        var previous = _profile;
-        var previousRevision = _profileRevision;
-        _profile = updated;
-        MarkProfileChanged();
-        if (!await SaveProfileCoreAsync(cancellationToken).ConfigureAwait(true))
+        var previous = _saves.Profile;
+        var previousRevision = _saves.ProfileRevision;
+        _saves.Profile = updated;
+        if (!await _saves.SaveProfileAsync(cancellationToken).ConfigureAwait(true))
         {
-            RestoreProfileAfterFailedSave(previous, previousRevision);
+            _saves.RestoreProfileAfterFailedSave(previous, previousRevision);
             OperationError = "設定を保存できませんでした。もう一度お試しください。";
             RefreshExpressions();
             UpdateResolvedImage();
@@ -1756,15 +1610,15 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private void IndexAvailableImages(string normalImagePath)
     {
-        var profileDirectory = _paths.GetProfileDirectory(_profile.ProfileId);
-        var knownNormal = FindNormalAsset(_profile);
+        var profileDirectory = _paths.GetProfileDirectory(_saves.Profile.ProfileId);
+        var knownNormal = FindNormalAsset(_saves.Profile);
         if (knownNormal is not null)
         {
             CacheAvailableImage(knownNormal.AssetId, _characterImage);
             _availableImagePaths[knownNormal.AssetId] = normalImagePath;
         }
 
-        foreach (var asset in _profile.Assets)
+        foreach (var asset in _saves.Profile.Assets)
         {
             if (_availableImagePaths.ContainsKey(asset.AssetId))
             {
@@ -1790,12 +1644,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     {
         _suppressExpressionSelection = true;
         Expressions.Clear();
-        foreach (var expression in _profile.Expressions.OrderBy(item => item.SortOrder))
+        foreach (var expression in _saves.Profile.Expressions.OrderBy(item => item.SortOrder))
         {
             Expressions.Add(expression);
         }
 
-        SelectedExpression = Expressions.FirstOrDefault(item => item.ExpressionId == _profile.ActiveExpressionId)
+        SelectedExpression = Expressions.FirstOrDefault(item => item.ExpressionId == _saves.Profile.ActiveExpressionId)
             ?? Expressions.FirstOrDefault();
         _suppressExpressionSelection = false;
         NotifyExpressionDetailsChanged();
@@ -1808,7 +1662,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         var listeningTarget = HotkeyBindings.FirstOrDefault(item => item.IsListening)?.TargetId;
         var listeningError = HotkeyBindings.FirstOrDefault(item => item.IsListening)?.ErrorText;
         HotkeyBindings.Clear();
-        foreach (var expression in _profile.Expressions.OrderBy(item => item.SortOrder))
+        foreach (var expression in _saves.Profile.Expressions.OrderBy(item => item.SortOrder))
         {
             var targetId = GetExpressionTargetId(expression.ExpressionId);
             HotkeyBindings.Add(new HotkeyBindingItem(
@@ -1828,7 +1682,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         HotkeyBindings.Add(new HotkeyBindingItem(
             HotkeyBindingItem.SettingsTargetId,
             "設定を開く",
-            _profile.OpenSettingsHotkey,
+            _saves.Profile.OpenSettingsHotkey,
             FormatHotkey,
             _hotkeyRegistrationFailures.Contains(HotkeyBindingItem.SettingsTargetId))
         {
@@ -1883,7 +1737,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
         var assetId = GetAssignedAssetId(_selectedExpression.Images, role);
         return assetId is { } id
-            ? _profile.Assets.FirstOrDefault(item => item.AssetId == id)?.OriginalFileName ?? "読み込めません"
+            ? _saves.Profile.Assets.FirstOrDefault(item => item.AssetId == id)?.OriginalFileName ?? "読み込めません"
             : role == ExpressionImageRole.Normal ? "未設定（基準表情で表示）" : "未設定（自動で補います）";
     }
 
@@ -1902,7 +1756,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private void SetManualThresholds(double? small, double? standard, double? large)
     {
-        var current = _profile.Audio.Thresholds;
+        var current = _saves.Profile.Audio.Thresholds;
         var nextSmall = Math.Clamp(small ?? current.Small, 0.01, Math.Max(0.01, current.Standard - 0.01));
         var nextStandard = Math.Clamp(
             standard ?? current.Standard,
@@ -1915,15 +1769,14 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             Standard = nextStandard,
             Large = nextLarge,
         };
-        if (next == current && !_profile.Audio.AutomaticThreshold)
+        if (next == current && !_saves.Profile.Audio.AutomaticThreshold)
         {
             return;
         }
 
-        _profile = AudioSettingsEditor.SetThresholds(_profile, next, automatic: false);
-        MarkProfileChanged();
+        _saves.Profile = AudioSettingsEditor.SetThresholds(_saves.Profile, next, automatic: false);
         NotifyThresholdsChanged();
-        _ = SaveProfileCoreAsync(CancellationToken.None);
+        _ = _saves.SaveProfileAsync(CancellationToken.None);
     }
 
     private void NotifyThresholdsChanged()
@@ -1948,7 +1801,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private void UpdateResolvedImage()
     {
         var resolved = AvatarStateResolver.Resolve(
-            _profileSaveFailed ? _lastSavedProfile : _profile,
+            _saves.RenderProfile,
             _mouthPose,
             _isBlinking,
             assetId => _availableImagePaths.ContainsKey(assetId));
