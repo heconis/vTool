@@ -6,8 +6,8 @@
         Icon="pack://application:,,,/Assets/vtool.ico"
         Width="1200"
         Height="850"
-        MinWidth="980"
-        MinHeight="680"
+        MinWidth="800"
+        MinHeight="480" SourceInitialized="OnSourceInitialized"
         WindowStartupLocation="CenterScreen"
         Background="White"
         AllowDrop="True"
@@ -21,6 +21,7 @@
         </Grid.ColumnDefinitions>
 
         <Border Background="White" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,1,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
             <DockPanel Margin="14,26,14,18">
                 <StackPanel DockPanel.Dock="Top">
                     <StackPanel Orientation="Horizontal" Margin="14,0,0,24">
@@ -65,18 +66,19 @@
                             Click="OnAboutNavigationClick" />
                 </StackPanel>
             </DockPanel>
+            </ScrollViewer>
         </Border>
 
-        <Grid Grid.Column="1" Margin="32,34,32,8">
-            <TextBlock Panel.ZIndex="3"
-                       Margin="0,58,0,0"
+        <DockPanel Grid.Column="1" Margin="32,34,32,8">
+            <TextBlock DockPanel.Dock="Top" AutomationProperties.LiveSetting="Assertive"
+                       Margin="0,0,0,10"
                        VerticalAlignment="Top"
                        Text="{Binding OperationError}"
                        Foreground="#B3322A"
                        TextWrapping="Wrap"
                        Visibility="{Binding HasOperationError, Converter={StaticResource BooleanToVisibility}}" />
 
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="SectionScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Grid>
                     <StackPanel x:Name="EasyPanel">
                         <Grid>
@@ -558,7 +560,7 @@
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
-        </Grid>
+        </DockPanel>
 
         <Border Grid.Column="2" Background="{StaticResource PreviewBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1,0,0,0">
             <Grid>

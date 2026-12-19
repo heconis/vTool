@@ -6,8 +6,8 @@
         Icon="pack://application:,,,/Assets/vtool.ico"
         Width="1200"
         Height="850"
-        MinWidth="1000"
-        MinHeight="700"
+        MinWidth="800"
+        MinHeight="480" SourceInitialized="OnSourceInitialized"
         Background="White"
         WindowStartupLocation="CenterScreen"
         Loaded="OnLoaded"
@@ -18,7 +18,7 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <ScrollViewer Grid.Column="0"
+        <ScrollViewer x:Name="SetupScroll" Grid.Column="0"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
             <Grid Margin="42,73,38,8">
@@ -136,12 +136,12 @@
                                 BorderThickness="1"
                                 CornerRadius="6"
                                 Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibility}}">
-                            <TextBlock Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
+                            <TextBlock IsVisibleChanged="OnErrorVisibilityChanged" AutomationProperties.LiveSetting="Assertive" Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
                         </Border>
 
                         <Button Margin="0,26,0,0"
                                 Content="設定を引き継ぐ"
-                                Command="{Binding ImportLegacyCommand}"
+                                x:Name="ImportLegacy" Command="{Binding ImportLegacyCommand}"
                                 Style="{StaticResource PrimaryButton}" />
                         <Button Margin="0,12,0,0"
                                 Content="新しく始める"
@@ -189,7 +189,7 @@
                                            FontWeight="SemiBold"
                                            Foreground="#253338"
                                            HorizontalAlignment="Center" />
-                                <Button Margin="0,8,0,0"
+                                <Button x:Name="ChooseImage" Margin="0,8,0,0"
                                         Content="またはクリックして画像を選ぶ"
                                         Command="{Binding ChooseImageCommand}"
                                         Style="{StaticResource LinkButton}" />
@@ -223,7 +223,7 @@
                                 <TextBlock Margin="0,12,0,0"
                                            Text="画像を読み込みました"
                                            Foreground="#087FC4" />
-                                <Button Margin="0,14,0,0"
+                                <Button x:Name="ReplaceImage" Margin="0,14,0,0"
                                         Width="170"
                                         Height="42"
                                         Content="画像を変更"
@@ -239,12 +239,12 @@
                                 BorderThickness="1"
                                 CornerRadius="6"
                                 Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibility}}">
-                            <TextBlock Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
+                            <TextBlock IsVisibleChanged="OnErrorVisibilityChanged" AutomationProperties.LiveSetting="Assertive" Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
                         </Border>
 
                         <Button Margin="0,24,0,0"
                                 Content="次へ"
-                                Command="{Binding NextCommand}"
+                                x:Name="NextStep" Command="{Binding NextCommand}"
                                 Style="{StaticResource PrimaryButton}" />
                     </StackPanel>
 
@@ -276,7 +276,7 @@
                         <Grid Margin="0,26,0,0">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="20" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                            <ComboBox Grid.Column="1"
+                            <ComboBox x:Name="Microphones" Grid.Column="1"
                                       Height="50"
                                       Padding="12,0"
                                       ItemsSource="{Binding Microphones}"
@@ -315,7 +315,7 @@
                                            Text="接続を確認して、もう一度お試しください。"
                                            Foreground="#664E25" />
                                 <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
-                                    <Button Content="もう一度探す"
+                                    <Button x:Name="Rescan" Content="もう一度探す"
                                             Command="{Binding RescanMicrophonesCommand}"
                                             Style="{StaticResource SecondaryButton}"
                                             Height="38" />
@@ -333,7 +333,7 @@
                                 BorderThickness="1"
                                 CornerRadius="6"
                                 Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibility}}">
-                            <TextBlock Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
+                            <TextBlock IsVisibleChanged="OnErrorVisibilityChanged" AutomationProperties.LiveSetting="Assertive" Text="{Binding ErrorMessage}" Foreground="#9B3425" TextWrapping="Wrap" />
                         </Border>
 
                         <Grid Margin="0,34,0,0">

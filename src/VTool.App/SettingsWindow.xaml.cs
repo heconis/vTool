@@ -10,6 +10,17 @@ namespace VTool.App;
 
 public partial class SettingsWindow : Window
 {
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        if (Width * dpi.DpiScaleX > area.Width || Height * dpi.DpiScaleY > area.Height)
+        {
+            WindowState = WindowState.Maximized;
+        }
+    }
+
     private readonly CharacterOutputViewModel _viewModel;
     private readonly CharacterOutputWindow _outputWindow;
     private readonly IImageFilePicker _imageFilePicker = new ImageFilePicker();
@@ -75,6 +86,7 @@ public partial class SettingsWindow : Window
 
     internal void ShowSection(SettingsSection section)
     {
+        SectionScroll.ScrollToTop();
         EasyPanel.Visibility = section == SettingsSection.Easy ? Visibility.Visible : Visibility.Collapsed;
         ExpressionsPanel.Visibility = section == SettingsSection.Expressions ? Visibility.Visible : Visibility.Collapsed;
         BackgroundPanel.Visibility = section == SettingsSection.BackgroundDisplay ? Visibility.Visible : Visibility.Collapsed;
