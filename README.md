@@ -6,14 +6,14 @@ vToolは、マイクやPCの音に合わせてPNGキャラクターを動かせ�
 
 ## 配布状況
 
-v3.0.0正式版を公開しています。
+[v3.0.1 正式版](https://github.com/heconis/vTool/releases/tag/v3.0.1)をGitHubで公開しています。
 
 - [BOOTHからダウンロード](https://booth.pm/ja/items/4396248)
 - [GitHub Releasesからダウンロード](https://github.com/heconis/vTool/releases)
 - 対応OS: Windows 11 64-bit
 - 正式サポート外: Windows 10、ARM64、ポータブル版
 
-v3.0.0の配布ファイルにはコード署名がありません。Windows Defender SmartScreenが表示される場合があります。BOOTHまたはこのリポジトリのGitHub Releasesから入手し、必要に応じてリリースに添付した`SHA256SUMS.txt`でファイルを確認してください。
+v3.0.1の配布ファイルにはコード署名がありません。Windows Defender SmartScreenが表示される場合があります。BOOTHまたはこのリポジトリのGitHub Releasesから入手し、必要に応じてリリースに添付した`SHA256SUMS.txt`でファイルを確認してください。
 
 ## かんたんな始め方
 
