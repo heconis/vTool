@@ -47,6 +47,14 @@ public static class AvatarReactionCalculator
 {
     private const double VoiceThreshold = 0.03;
 
+    public static double SmoothLevel(double previous, double input)
+    {
+        var next = Math.Max(input, previous * 0.72);
+        // End the decay only on silence. At this level the remaining jump
+        // is under 0.0001 DIP, but the changing double still wakes bindings.
+        return input == 0 && next < 0.000001 ? 0 : next;
+    }
+
     public static AvatarReactionSnapshot Calculate(double normalizedLevel, bool reducedMotion)
     {
         var level = double.IsFinite(normalizedLevel)

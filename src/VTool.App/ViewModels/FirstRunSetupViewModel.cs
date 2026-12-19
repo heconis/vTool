@@ -631,7 +631,7 @@ public sealed class FirstRunSetupViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var smoothed = level >= AudioLevel ? level : Math.Max(level, AudioLevel * 0.72);
+            var smoothed = AvatarReactionCalculator.SmoothLevel(AudioLevel, level);
             AudioLevel = smoothed;
             ApplyReactionToPreview(smoothed);
         });

@@ -13,6 +13,21 @@ namespace VTool.App.Tests;
 
 public sealed class OutputSaveTests
 {
+    [Fact]
+    public Task StationaryPreviewDoesNotWakeBindingsEveryFrame() => RunAsync(async f =>
+    {
+        f.View.IsBreathingEnabled = false;
+        Assert.True(await f.View.RetrySaveAsync());
+        f.View.AdvanceAnimation();
+        var changes = 0;
+        f.View.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(f.View.PreviewOffsetY)) changes++;
+        };
+        for (var i = 0; i < 120; i++) f.View.AdvanceAnimation();
+        Assert.Equal(0, changes);
+    });
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -141,7 +156,8 @@ public sealed class OutputSaveTests
                 finally { dispatcher.InvokeShutdown(); }
             });
             Dispatcher.Run();
-        }) { IsBackground = true };
+        })
+        { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return result.Task.WaitAsync(TimeSpan.FromSeconds(10));

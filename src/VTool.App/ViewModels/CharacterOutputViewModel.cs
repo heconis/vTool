@@ -914,7 +914,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             elapsed,
             motion.BlinkEnabled,
             motion.BlinkFrequency);
-        _breathingOffsetY = AvatarAnimationCalculator.BreathingOffset(
+        var breathing = AvatarAnimationCalculator.BreathingOffset(
             elapsed,
             motion.BreathingEnabled,
             motion.BreathingStrength,
@@ -925,7 +925,11 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             UpdateResolvedImage();
         }
 
-        OnPropertyChanged(nameof(PreviewOffsetY));
+        if (_breathingOffsetY != breathing)
+        {
+            _breathingOffsetY = breathing;
+            OnPropertyChanged(nameof(PreviewOffsetY));
+        }
     }
 
     public void MoveAvatar(double normalizedX, double normalizedY)
@@ -1018,9 +1022,11 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            AudioLevel = level >= AudioLevel ? level : Math.Max(level, AudioLevel * 0.72);
+            AudioLevel = AvatarReactionCalculator.SmoothLevel(AudioLevel, level);
             var reaction = AvatarReactionCalculator.Calculate(AudioLevel, _reducedMotion);
             var motion = _saves.RenderProfile.Motion;
+            var previousBrightness = _reactionBrightness;
+            var previousOffset = _reactionOffsetY;
             _reactionBrightness = motion.BrightnessEnabled ? reaction.Brightness : 1;
             _reactionOffsetY = motion.JumpEnabled ? reaction.OffsetY : 0;
             if (!IsSwitchingAudio)
@@ -1045,8 +1051,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(CurrentMouthText));
                 UpdateResolvedImage();
             }
-            OnPropertyChanged(nameof(PreviewDimOpacity));
-            OnPropertyChanged(nameof(PreviewOffsetY));
+            if (_reactionBrightness != previousBrightness) OnPropertyChanged(nameof(PreviewDimOpacity));
+            if (_reactionOffsetY != previousOffset) OnPropertyChanged(nameof(PreviewOffsetY));
         });
     }
 

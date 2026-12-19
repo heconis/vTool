@@ -47,6 +47,8 @@ public sealed class ProfileRepository : IProfileRepository
 {
     private readonly AppDataPaths _paths;
     private readonly IAtomicFileCommitter? _committer;
+    // Reuse the serializer's type metadata across expression changes and autosaves.
+    private readonly System.Text.Json.JsonSerializerOptions _serializerOptions = VToolJsonSerializer.CreateOptions();
 
     public ProfileRepository(AppDataPaths paths, IAtomicFileCommitter? committer = null)
     {
@@ -87,7 +89,7 @@ public sealed class ProfileRepository : IProfileRepository
         Func<CharacterProfile> defaultFactory) =>
         new(
             _paths.GetProfileJsonPath(expectedProfileId),
-            VToolJsonSerializer.CreateOptions(),
+            _serializerOptions,
             profile =>
             {
                 CharacterProfileValidator.Validate(profile);
