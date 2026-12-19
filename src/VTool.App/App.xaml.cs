@@ -298,10 +298,10 @@ public partial class App : Application
         _taskTrayService = new TaskTrayService(
             () => Dispatcher.Invoke(outputWindow.ShowSettings),
             () => Dispatcher.Invoke(outputWindow.Close));
-        viewModel.UpdateAvailable += (_, _) => Dispatcher.Invoke(() =>
+        viewModel.Updates.UpdateAvailable += (_, _) => Dispatcher.Invoke(() =>
             _taskTrayService?.ShowUpdateAvailable(
                 () => Dispatcher.Invoke(() => outputWindow.ShowSettings(SettingsSection.About))));
-        viewModel.UpdateApplyRequested += (_, _) => Dispatcher.BeginInvoke(outputWindow.Close);
+        viewModel.Updates.UpdateApplyRequested += (_, _) => Dispatcher.BeginInvoke(outputWindow.Close);
         _ = InitializeUpdatesSafelyAsync(viewModel);
 
         _firstRunSetupService?.Dispose();
@@ -372,7 +372,7 @@ public partial class App : Application
     {
         try
         {
-            await viewModel.InitializeUpdatesAsync().ConfigureAwait(true);
+            await viewModel.Updates.InitializeUpdatesAsync().ConfigureAwait(true);
         }
         catch (Exception exception)
         {

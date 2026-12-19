@@ -20,24 +20,17 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 {
     public event EventHandler? ExpressionHotkeysChanged;
 
-    public event EventHandler<ApplicationUpdateCheckResult>? UpdateAvailable;
+    public UpdateViewModel Updates { get; }
 
-    public event EventHandler? UpdateApplyRequested;
-
-    private readonly IAudioInputMonitor _audioInputMonitor;
+    private readonly AudioInputSession _audio;
     private readonly SettingsSaveCoordinator _saves;
     private readonly RollingFileLogger _logger;
     private readonly AppDataPaths _paths;
     private readonly ManagedImageImporter _imageImporter;
-    private readonly IApplicationUpdateService _updateService;
 
     private readonly bool _reducedMotion;
     private readonly Stopwatch _animationClock = Stopwatch.StartNew();
-    private const int AvailableImageCacheCapacity = 8;
-    private readonly Dictionary<AssetId, BitmapSource> _availableImages = [];
-    private readonly Dictionary<AssetId, LinkedListNode<AssetId>> _availableImageUsageNodes = [];
-    private readonly LinkedList<AssetId> _availableImageUsage = [];
-    private readonly Dictionary<AssetId, string> _availableImagePaths = [];
+    private readonly ExpressionImageCache _images;
     private readonly HashSet<string> _hotkeyRegistrationFailures = new(StringComparer.Ordinal);
 
     private double _audioLevel;
@@ -61,20 +54,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     private MouthPose _mouthPose;
     private bool _isBlinking;
     private double _breathingOffsetY;
-    private readonly object _calibrationSync = new();
-    private readonly List<double> _calibrationSamples = [];
+    private readonly CalibrationSamples _samples = new();
     private CancellationTokenSource? _calibrationCancellation;
-    private int _calibrationPhase;
+
     private bool _isCalibratingThresholds;
     private string _thresholdCalibrationStatus = "必要なときだけ自動調整できます";
     private bool _disposed;
-    private ApplicationUpdateCheckResult? _lastUpdateCheck;
-    private CancellationTokenSource? _updateCancellation;
-    private bool _isCheckingForUpdates;
-    private bool _isDownloadingUpdate;
-    private int _updateProgress;
-    private string _updateStatusText = "アップデートを確認できます";
-    private string? _updateErrorDetails;
 
     public CharacterOutputViewModel(
         CharacterProfile profile,
@@ -90,11 +75,11 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     {
         _saves = new SettingsSaveCoordinator(profile, applicationSettings, profileRepository, applicationSettingsRepository, logger);
         _saves.StateChanged += NotifySaveStateChanged;
-        _audioInputMonitor = audioInputMonitor ?? throw new ArgumentNullException(nameof(audioInputMonitor));
+        ArgumentNullException.ThrowIfNull(audioInputMonitor);
 
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         _imageImporter = imageImporter ?? throw new ArgumentNullException(nameof(imageImporter));
-        _updateService = updateService ?? throw new ArgumentNullException(nameof(updateService));
+
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         _reducedMotion = profile.Motion.ReducedMotion || !SystemParameters.ClientAreaAnimation;
@@ -102,83 +87,14 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             ? AvatarReactionCalculator.Calculate(0, _reducedMotion).Brightness
             : 1;
         _characterImage = BitmapLoader.Load(normalImagePath);
-        IndexAvailableImages(normalImagePath);
-        _imageFileName = FindNormalAsset(profile)?.OriginalFileName ?? Path.GetFileName(normalImagePath);
+        _images = new ExpressionImageCache(profile, paths, logger, normalImagePath, _characterImage);
+        _imageFileName = ExpressionImageCache.FindNormalAsset(profile)?.OriginalFileName ?? Path.GetFileName(normalImagePath);
         _audioModeIndex = ToAudioModeIndex(profile.Audio.Mode);
         RefreshExpressions();
         RefreshHotkeyBindings();
         UpdateResolvedImage();
-        _audioInputMonitor.LevelChanged += OnAudioLevelChanged;
-        _audioInputMonitor.ApplicationAvailabilityChanged += OnApplicationAvailabilityChanged;
-        RestorePersistedUpdateState();
-    }
-
-    public string CurrentVersionText => $"v{_updateService.CurrentVersion}";
-
-    public string AvailableVersionText => _lastUpdateCheck?.AvailableVersion is { } version
-        ? $"v{version}"
-        : string.Empty;
-
-    public string UpdateStatusText
-    {
-        get => _updateStatusText;
-        private set => SetProperty(ref _updateStatusText, value);
-    }
-
-    public string UpdateReleaseNotes => string.IsNullOrWhiteSpace(_lastUpdateCheck?.ReleaseNotes)
-        ? "主な変更はGitHub Releasesで確認できます。"
-        : _lastUpdateCheck.ReleaseNotes;
-
-    public string? UpdateErrorDetails
-    {
-        get => _updateErrorDetails;
-        private set
-        {
-            if (SetProperty(ref _updateErrorDetails, value))
-            {
-                OnPropertyChanged(nameof(HasUpdateErrorDetails));
-            }
-        }
-    }
-
-    public bool HasUpdateErrorDetails => !string.IsNullOrWhiteSpace(UpdateErrorDetails);
-
-    public bool HasAvailableUpdate => _lastUpdateCheck?.Availability == ApplicationUpdateAvailability.Available;
-
-    public bool IsCheckingForUpdates
-    {
-        get => _isCheckingForUpdates;
-        private set
-        {
-            if (SetProperty(ref _isCheckingForUpdates, value))
-            {
-                NotifyUpdateCommandState();
-            }
-        }
-    }
-
-    public bool IsDownloadingUpdate
-    {
-        get => _isDownloadingUpdate;
-        private set
-        {
-            if (SetProperty(ref _isDownloadingUpdate, value))
-            {
-                NotifyUpdateCommandState();
-            }
-        }
-    }
-
-    public bool IsUpdateBusy => IsCheckingForUpdates || IsDownloadingUpdate;
-
-    public bool CanCheckForUpdates => !IsUpdateBusy;
-
-    public bool CanInstallUpdate => HasAvailableUpdate && !IsUpdateBusy;
-
-    public int UpdateProgress
-    {
-        get => _updateProgress;
-        private set => SetProperty(ref _updateProgress, value);
+        Updates = new UpdateViewModel(_saves, updateService, logger);
+        _audio = new AudioInputSession(audioInputMonitor, OnAudioLevelChanged, OnApplicationAvailabilityChanged);
     }
 
     public BitmapSource CharacterImage
@@ -628,20 +544,10 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     {
         try
         {
-            var microphones = _audioInputMonitor.GetActiveCaptureDevices();
-            var playbackDevices = _audioInputMonitor.GetActiveRenderDevices();
-            var applicationSources = _audioInputMonitor.GetActiveApplicationAudioSources().ToList();
-            var selectedMicrophone = ResolveSelectedEndpoint(microphones, _saves.Profile.Audio.Microphone);
-            var selectedPlayback = ResolveSelectedEndpoint(playbackDevices, _saves.Profile.Audio.Loopback);
-            var selectedApplication = ResolveSelectedApplication(applicationSources, _saves.Profile.Audio.Application);
-            if (selectedApplication is not null
-                && applicationSources.All(source => !string.Equals(
-                    source.Identity,
-                    selectedApplication.Identity,
-                    StringComparison.OrdinalIgnoreCase)))
-            {
-                applicationSources.Insert(0, selectedApplication);
-            }
+            var (microphones, playbackDevices, applicationSources) = _audio.Enumerate(_saves.Profile.Audio);
+            var selectedMicrophone = AudioInputSession.ResolveSelectedEndpoint(microphones, _saves.Profile.Audio.Microphone);
+            var selectedPlayback = AudioInputSession.ResolveSelectedEndpoint(playbackDevices, _saves.Profile.Audio.Loopback);
+            var selectedApplication = AudioInputSession.ResolveSelectedApplication(applicationSources, _saves.Profile.Audio.Application);
             _suppressMicrophoneSelection = true;
             _suppressAudioSelection = true;
             Microphones.Clear();
@@ -699,34 +605,19 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         IsCalibratingThresholds = true;
         try
         {
-            lock (_calibrationSync)
-            {
-                _calibrationSamples.Clear();
-                _calibrationPhase = 1;
-            }
+            _samples.Start();
 
             ThresholdCalibrationStatus = IsMicrophoneMode
                 ? "2秒間、話さずにお待ちください…"
                 : "2秒間、対象の音を止めてお待ちください…";
             await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(true);
-            double[] ambient;
-            lock (_calibrationSync)
-            {
-                ambient = _calibrationSamples.ToArray();
-                _calibrationSamples.Clear();
-                _calibrationPhase = 2;
-            }
+            var ambient = _samples.Take(continueRecording: true);
 
             ThresholdCalibrationStatus = IsMicrophoneMode
                 ? "4秒間、普段どおりに話してください…"
                 : "4秒間、対象の音を普段どおり再生してください…";
             await Task.Delay(TimeSpan.FromSeconds(4), token).ConfigureAwait(true);
-            double[] voice;
-            lock (_calibrationSync)
-            {
-                voice = _calibrationSamples.ToArray();
-                _calibrationPhase = 0;
-            }
+            var voice = _samples.Take(continueRecording: false);
 
             if (!AudioThresholdCalibration.TryCalculate(ambient, voice, out var thresholds))
             {
@@ -750,11 +641,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            lock (_calibrationSync)
-            {
-                _calibrationPhase = 0;
-                _calibrationSamples.Clear();
-            }
+            _samples.Stop();
 
             IsCalibratingThresholds = false;
         }
@@ -850,14 +737,13 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
                 }
                 else
                 {
-                    _availableImagePaths[imported.AssetId] = imagePath;
+                    _images.Register(imported.AssetId, imagePath, replacement);
                     UpdateResolvedImage();
                 }
                 return false;
             }
 
-            CacheAvailableImage(imported.AssetId, replacement);
-            _availableImagePaths[imported.AssetId] = imagePath;
+            _images.Register(imported.AssetId, imagePath, replacement);
             if (role == ExpressionImageRole.Normal)
             {
                 ImageFileName = imported.OriginalFileName;
@@ -925,84 +811,6 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         };
         await _saves.SaveSettingsAsync(cancellationToken).ConfigureAwait(true);
     }
-
-    public async Task InitializeUpdatesAsync(CancellationToken cancellationToken = default)
-    {
-        await ReconcilePendingUpdateAsync(cancellationToken).ConfigureAwait(true);
-        await CheckForUpdatesAsync(notifyWhenAvailable: true, cancellationToken).ConfigureAwait(true);
-    }
-
-    public Task CheckForUpdatesAsync(CancellationToken cancellationToken = default) =>
-        CheckForUpdatesAsync(notifyWhenAvailable: false, cancellationToken);
-
-    public async Task DownloadAndApplyUpdateAsync(CancellationToken cancellationToken = default)
-    {
-        if (!CanInstallUpdate || _lastUpdateCheck?.AvailableVersion is not { } targetVersion)
-        {
-            return;
-        }
-
-        IsDownloadingUpdate = true;
-        UpdateProgress = 0;
-        UpdateErrorDetails = null;
-        UpdateStatusText = "アップデートをダウンロードしています… 0%";
-        _updateCancellation?.Dispose();
-        _updateCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        try
-        {
-            if (!await _saves.SaveProfileAsync(_updateCancellation.Token).ConfigureAwait(true)
-                || !await _saves.SaveSettingsAsync(_updateCancellation.Token).ConfigureAwait(true))
-            {
-                UpdateStatusText = "設定を保存できなかったため、アップデートを開始しませんでした";
-                return;
-            }
-
-            var progress = new Progress<int>(value =>
-            {
-                UpdateProgress = Math.Clamp(value, 0, 100);
-                UpdateStatusText = $"アップデートをダウンロードしています… {UpdateProgress}%";
-            });
-            await _updateService.DownloadAsync(progress, _updateCancellation.Token).ConfigureAwait(true);
-            UpdateProgress = 100;
-            UpdateStatusText = "再起動してアップデートします";
-            _saves.Settings = _saves.Settings with
-            {
-                Update = _saves.Settings.Update with
-                {
-                    PendingTargetVersion = targetVersion,
-                    LastResult = "applying",
-                },
-            };
-            if (!await _saves.SaveSettingsAsync(_updateCancellation.Token).ConfigureAwait(true))
-            {
-                UpdateStatusText = "設定を保存できなかったため、アップデートを開始しませんでした";
-                return;
-            }
-
-            _updateService.BeginApplyAndRestart();
-            UpdateApplyRequested?.Invoke(this, EventArgs.Empty);
-        }
-        catch (OperationCanceledException)
-        {
-            UpdateStatusText = "アップデートをキャンセルしました";
-            await SaveUpdateResultAsync("cancelled", CancellationToken.None).ConfigureAwait(true);
-        }
-        catch (Exception exception)
-        {
-            UpdateStatusText = "アップデートできませんでした。現在のバージョンで動作を継続します。";
-            UpdateErrorDetails = exception.Message;
-            _logger.Error("update.downloadFailed", "Could not download or apply the update.", exception);
-            await SaveUpdateResultAsync("download-failed", CancellationToken.None).ConfigureAwait(true);
-        }
-        finally
-        {
-            IsDownloadingUpdate = false;
-            _updateCancellation?.Dispose();
-            _updateCancellation = null;
-        }
-    }
-
-    public void CancelUpdateDownload() => _updateCancellation?.Cancel();
 
     internal void LogRendererFailure(Exception exception) =>
         _logger.Error("output.rendererFailed", "Direct3D output is unavailable; using WPF fallback.", exception);
@@ -1086,7 +894,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     internal CharacterRenderState CreateRenderState()
     {
         var renderProfile = _saves.RenderProfile;
-        var renderAvatar = _saves.RenderProfile.Display.Avatar;
+        var renderAvatar = renderProfile.Display.Avatar;
         var background = ParseColor(renderProfile.Display.BackgroundColor);
         return new CharacterRenderState(
             (float)renderAvatar.Scale,
@@ -1100,7 +908,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     public void AdvanceAnimation()
     {
-        var motion = (_saves.RenderProfile).Motion;
+        var motion = _saves.RenderProfile.Motion;
         var elapsed = _animationClock.Elapsed;
         var blinking = AvatarAnimationCalculator.IsBlinking(
             elapsed,
@@ -1185,11 +993,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         _saves.StateChanged -= NotifySaveStateChanged;
         _calibrationCancellation?.Cancel();
         _calibrationCancellation?.Dispose();
-        _updateCancellation?.Cancel();
-        _updateCancellation?.Dispose();
-        _audioInputMonitor.LevelChanged -= OnAudioLevelChanged;
-        _audioInputMonitor.ApplicationAvailabilityChanged -= OnApplicationAvailabilityChanged;
-        _audioInputMonitor.Stop();
+        Updates.Dispose();
+        _audio.Dispose();
     }
 
     private void UpdateAvatar(AvatarPlacement next)
@@ -1205,7 +1010,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private void OnAudioLevelChanged(object? sender, double level)
     {
-        RecordCalibrationSample(level);
+        _samples.Record(level);
         _ = Application.Current.Dispatcher.BeginInvoke(() =>
         {
             if (_disposed)
@@ -1215,7 +1020,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
             AudioLevel = level >= AudioLevel ? level : Math.Max(level, AudioLevel * 0.72);
             var reaction = AvatarReactionCalculator.Calculate(AudioLevel, _reducedMotion);
-            var motion = (_saves.RenderProfile).Motion;
+            var motion = _saves.RenderProfile.Motion;
             _reactionBrightness = motion.BrightnessEnabled ? reaction.Brightness : 1;
             _reactionOffsetY = motion.JumpEnabled ? reaction.OffsetY : 0;
             if (!IsSwitchingAudio)
@@ -1376,43 +1181,8 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
 
     private void StartConfiguredAudio(CharacterProfile profile)
     {
-        var mode = profile.Audio.Mode;
-        if (mode == AudioMode.Application)
-        {
-            if (string.IsNullOrWhiteSpace(profile.Audio.Application.Identity))
-            {
-                throw new InvalidOperationException("No application audio source is selected.");
-            }
-
-            _isApplicationSourceAvailable = false;
-            _audioInputMonitor.StartApplication(profile.Audio.Application.Identity);
-            return;
-        }
-
-        var settings = mode switch
-        {
-            AudioMode.Microphone => profile.Audio.Microphone,
-            AudioMode.Loopback => profile.Audio.Loopback,
-            _ => throw new InvalidOperationException("The selected audio mode is not available."),
-        };
-        if (settings.Selection == AudioEndpointSelection.NotConfigured)
-        {
-            throw new InvalidOperationException("No audio input is selected.");
-        }
-
-        var devices = mode == AudioMode.Microphone
-            ? _audioInputMonitor.GetActiveCaptureDevices()
-            : _audioInputMonitor.GetActiveRenderDevices();
-        var selected = ResolveSelectedEndpoint(devices, settings)
-            ?? throw new InvalidOperationException("The selected audio endpoint is unavailable.");
-        if (mode == AudioMode.Microphone)
-        {
-            _audioInputMonitor.StartMicrophone(selected.EndpointId);
-        }
-        else
-        {
-            _audioInputMonitor.StartLoopback(selected.EndpointId);
-        }
+        if (profile.Audio.Mode == AudioMode.Application) _isApplicationSourceAvailable = false;
+        _audio.Start(profile.Audio);
     }
 
     private void TryRestoreAudio(CharacterProfile profile)
@@ -1431,9 +1201,9 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
     {
         _suppressMicrophoneSelection = true;
         _suppressAudioSelection = true;
-        SelectedMicrophone = ResolveSelectedEndpoint(Microphones, _saves.Profile.Audio.Microphone);
-        SelectedPlaybackDevice = ResolveSelectedEndpoint(PlaybackDevices, _saves.Profile.Audio.Loopback);
-        SelectedApplicationAudioSource = ResolveSelectedApplication(
+        SelectedMicrophone = AudioInputSession.ResolveSelectedEndpoint(Microphones, _saves.Profile.Audio.Microphone);
+        SelectedPlaybackDevice = AudioInputSession.ResolveSelectedEndpoint(PlaybackDevices, _saves.Profile.Audio.Loopback);
+        SelectedApplicationAudioSource = AudioInputSession.ResolveSelectedApplication(
             ApplicationAudioSources,
             _saves.Profile.Audio.Application);
         AudioModeIndex = ToAudioModeIndex(_saves.Profile.Audio.Mode);
@@ -1454,139 +1224,6 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SaveStatusText));
     }
 
-    private void RestorePersistedUpdateState()
-    {
-        UpdateStatusText = _saves.Settings.Update.LastResult switch
-        {
-            "updated" => "アップデートが完了しました",
-            "apply-failed" => "アップデートできませんでした。現在のバージョンで動作しています。",
-            "check-failed" => "アップデートを確認できませんでした",
-            "download-failed" => "アップデートできませんでした",
-            "cancelled" => "前回のアップデートはキャンセルされました",
-            _ => "アップデートを確認できます",
-        };
-    }
-
-    private async Task ReconcilePendingUpdateAsync(CancellationToken cancellationToken)
-    {
-        var pending = _saves.Settings.Update.PendingTargetVersion;
-        if (string.IsNullOrWhiteSpace(pending))
-        {
-            return;
-        }
-
-        var succeeded = string.Equals(
-            NormalizeVersion(pending),
-            NormalizeVersion(_updateService.CurrentVersion),
-            StringComparison.OrdinalIgnoreCase);
-        _saves.Settings = _saves.Settings with
-        {
-            Update = _saves.Settings.Update with
-            {
-                PendingTargetVersion = null,
-                LastResult = succeeded ? "updated" : "apply-failed",
-            },
-        };
-        UpdateStatusText = succeeded
-            ? $"v{_updateService.CurrentVersion}へのアップデートが完了しました"
-            : "アップデートできませんでした。現在のバージョンで動作しています。";
-        await _saves.SaveSettingsAsync(cancellationToken).ConfigureAwait(true);
-    }
-
-    private async Task CheckForUpdatesAsync(
-        bool notifyWhenAvailable,
-        CancellationToken cancellationToken)
-    {
-        if (IsUpdateBusy)
-        {
-            return;
-        }
-
-        IsCheckingForUpdates = true;
-        UpdateErrorDetails = null;
-        UpdateStatusText = "アップデートを確認しています…";
-        try
-        {
-            _lastUpdateCheck = await _updateService.CheckAsync(cancellationToken).ConfigureAwait(true);
-            var resultCode = _lastUpdateCheck.Availability switch
-            {
-                ApplicationUpdateAvailability.Available => "available",
-                ApplicationUpdateAvailability.Latest => "latest",
-                ApplicationUpdateAvailability.NotInstalled => "not-installed",
-                _ => throw new ArgumentOutOfRangeException(),
-            };
-            UpdateStatusText = _lastUpdateCheck.Availability switch
-            {
-                ApplicationUpdateAvailability.Available => $"v{_lastUpdateCheck.AvailableVersion}を利用できます",
-                ApplicationUpdateAvailability.Latest => "最新のバージョンです",
-                ApplicationUpdateAvailability.NotInstalled => "インストール版でアップデートを確認できます",
-                _ => throw new ArgumentOutOfRangeException(),
-            };
-            _saves.Settings = _saves.Settings with
-            {
-                Update = _saves.Settings.Update with
-                {
-                    LastCheckedAtUtc = DateTimeOffset.UtcNow,
-                    PendingTargetVersion = null,
-                    LastResult = resultCode,
-                },
-            };
-            await _saves.SaveSettingsAsync(cancellationToken).ConfigureAwait(true);
-            NotifyUpdateDetailsChanged();
-            if (notifyWhenAvailable
-                && _lastUpdateCheck.Availability == ApplicationUpdateAvailability.Available)
-            {
-                UpdateAvailable?.Invoke(this, _lastUpdateCheck);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            UpdateStatusText = "アップデートを確認できませんでした";
-            UpdateErrorDetails = exception.Message;
-            _logger.Error("update.checkFailed", "Could not check for updates.", exception);
-            await SaveUpdateResultAsync("check-failed", CancellationToken.None).ConfigureAwait(true);
-        }
-        finally
-        {
-            IsCheckingForUpdates = false;
-        }
-    }
-
-    private async Task SaveUpdateResultAsync(string result, CancellationToken cancellationToken)
-    {
-        _saves.Settings = _saves.Settings with
-        {
-            Update = _saves.Settings.Update with
-            {
-                LastCheckedAtUtc = DateTimeOffset.UtcNow,
-                LastResult = result,
-            },
-        };
-        await _saves.SaveSettingsAsync(cancellationToken).ConfigureAwait(true);
-    }
-
-    private void NotifyUpdateDetailsChanged()
-    {
-        OnPropertyChanged(nameof(CurrentVersionText));
-        OnPropertyChanged(nameof(AvailableVersionText));
-        OnPropertyChanged(nameof(UpdateReleaseNotes));
-        OnPropertyChanged(nameof(HasAvailableUpdate));
-        NotifyUpdateCommandState();
-    }
-
-    private void NotifyUpdateCommandState()
-    {
-        OnPropertyChanged(nameof(IsUpdateBusy));
-        OnPropertyChanged(nameof(CanCheckForUpdates));
-        OnPropertyChanged(nameof(CanInstallUpdate));
-    }
-
-    private static string NormalizeVersion(string version) => version.Trim().TrimStart('v', 'V');
-
     private async Task<bool> ApplyProfileUpdateAsync(
         CharacterProfile updated,
         CancellationToken cancellationToken)
@@ -1606,38 +1243,6 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         RefreshExpressions();
         UpdateResolvedImage();
         return true;
-    }
-
-    private void IndexAvailableImages(string normalImagePath)
-    {
-        var profileDirectory = _paths.GetProfileDirectory(_saves.Profile.ProfileId);
-        var knownNormal = FindNormalAsset(_saves.Profile);
-        if (knownNormal is not null)
-        {
-            CacheAvailableImage(knownNormal.AssetId, _characterImage);
-            _availableImagePaths[knownNormal.AssetId] = normalImagePath;
-        }
-
-        foreach (var asset in _saves.Profile.Assets)
-        {
-            if (_availableImagePaths.ContainsKey(asset.AssetId))
-            {
-                continue;
-            }
-
-            try
-            {
-                var path = _paths.ResolveContainedRelativePath(profileDirectory, asset.RelativePath);
-                if (File.Exists(path))
-                {
-                    _availableImagePaths[asset.AssetId] = path;
-                }
-            }
-            catch (Exception exception)
-            {
-                _logger.Warning("output.assetUnavailable", $"Could not load asset {asset.AssetId}: {exception.Message}");
-            }
-        }
     }
 
     private void RefreshExpressions()
@@ -1741,19 +1346,6 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             : role == ExpressionImageRole.Normal ? "未設定（基準表情で表示）" : "未設定（自動で補います）";
     }
 
-    private void RecordCalibrationSample(double level)
-    {
-        lock (_calibrationSync)
-        {
-            if (_calibrationPhase == 0)
-            {
-                return;
-            }
-
-            _calibrationSamples.Add(Math.Clamp(double.IsFinite(level) ? level / 0.20 : 0, 0, 1));
-        }
-    }
-
     private void SetManualThresholds(double? small, double? standard, double? large)
     {
         var current = _saves.Profile.Audio.Thresholds;
@@ -1795,7 +1387,7 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        return TryGetAvailableImage(assetId, out var image) ? image : null;
+        return _images.TryGet(assetId, out var image) ? image : null;
     }
 
     private void UpdateResolvedImage()
@@ -1804,68 +1396,13 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             _saves.RenderProfile,
             _mouthPose,
             _isBlinking,
-            assetId => _availableImagePaths.ContainsKey(assetId));
+            _images.Contains);
         if (resolved.AssetId is { } assetId
-            && TryGetAvailableImage(assetId, out var image)
+            && _images.TryGet(assetId, out var image)
             && !ReferenceEquals(CharacterImage, image))
         {
             CharacterImage = image;
         }
-    }
-
-    private bool TryGetAvailableImage(AssetId assetId, out BitmapSource image)
-    {
-        if (_availableImages.TryGetValue(assetId, out image!))
-        {
-            MarkAvailableImageUsed(assetId);
-            return true;
-        }
-
-        if (!_availableImagePaths.TryGetValue(assetId, out var path))
-        {
-            image = null!;
-            return false;
-        }
-
-        try
-        {
-            image = BitmapLoader.Load(path);
-            CacheAvailableImage(assetId, image);
-            return true;
-        }
-        catch (Exception exception)
-        {
-            _availableImagePaths.Remove(assetId);
-            image = null!;
-            _logger.Warning("output.assetUnavailable", $"Could not load asset {assetId}: {exception.Message}");
-            return false;
-        }
-    }
-
-    private void CacheAvailableImage(AssetId assetId, BitmapSource image)
-    {
-        _availableImages[assetId] = image;
-        MarkAvailableImageUsed(assetId);
-        while (_availableImages.Count > AvailableImageCacheCapacity)
-        {
-            var leastRecentlyUsed = _availableImageUsage.First!;
-            _availableImageUsage.RemoveFirst();
-            _availableImageUsageNodes.Remove(leastRecentlyUsed.Value);
-            _availableImages.Remove(leastRecentlyUsed.Value);
-        }
-    }
-
-    private void MarkAvailableImageUsed(AssetId assetId)
-    {
-        if (_availableImageUsageNodes.TryGetValue(assetId, out var existingNode))
-        {
-            _availableImageUsage.Remove(existingNode);
-            _availableImageUsage.AddLast(existingNode);
-            return;
-        }
-
-        var node = _availableImageUsage.AddLast(assetId);
-        _availableImageUsageNodes.Add(assetId, node);
     }
 
     private static AssetId? GetAssignedAssetId(ExpressionImages images, ExpressionImageRole role) => role switch
@@ -1927,50 +1464,12 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
         return ExpressionId.Parse(targetId[prefix.Length..]);
     }
 
-    private static AudioInputDevice? ResolveSelectedEndpoint(
-        IReadOnlyList<AudioInputDevice> devices,
-        AudioEndpointSettings settings) => settings.Selection switch
-        {
-            AudioEndpointSelection.Specific => devices.FirstOrDefault(device =>
-                string.Equals(device.EndpointId, settings.EndpointId, StringComparison.Ordinal)),
-            AudioEndpointSelection.SystemDefault => devices.FirstOrDefault(device => device.IsSystemDefault)
-                ?? devices.FirstOrDefault(),
-            _ => null,
-        };
-
-    private static ApplicationAudioSource? ResolveSelectedApplication(
-        IReadOnlyList<ApplicationAudioSource> sources,
-        ApplicationAudioSettings settings)
-    {
-        if (string.IsNullOrWhiteSpace(settings.Identity))
-        {
-            return null;
-        }
-
-        return sources.FirstOrDefault(source => string.Equals(
-                   source.Identity,
-                   settings.Identity,
-                   StringComparison.OrdinalIgnoreCase))
-            ?? new ApplicationAudioSource(
-                settings.Identity,
-                string.IsNullOrWhiteSpace(settings.DisplayName) ? settings.Identity : settings.DisplayName);
-    }
-
     private static int ToAudioModeIndex(AudioMode mode) => mode switch
     {
         AudioMode.Loopback => 1,
         AudioMode.Application => 2,
         _ => 0,
     };
-
-    private static ManagedAsset? FindNormalAsset(CharacterProfile profile)
-    {
-        var expression = profile.Expressions.FirstOrDefault(item => item.ExpressionId == profile.ActiveExpressionId)
-            ?? profile.Expressions.FirstOrDefault();
-        return expression?.Images.Normal is { } assetId
-            ? profile.Assets.FirstOrDefault(asset => asset.AssetId == assetId)
-            : null;
-    }
 
     private static void TryDelete(string path)
     {
@@ -1996,68 +1495,4 @@ public sealed class CharacterOutputViewModel : ObservableObject, IDisposable
             byte.Parse(value.AsSpan(5, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255f,
             byte.Parse(value.AsSpan(7, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255f);
     }
-}
-
-public sealed class HotkeyBindingItem : ObservableObject
-{
-    public const string SettingsTargetId = "settings";
-    private bool _isListening;
-    private string? _errorText;
-
-    public HotkeyBindingItem(
-        string targetId,
-        string name,
-        Hotkey? hotkey,
-        Func<Hotkey?, string> formatter,
-        bool registrationFailed)
-    {
-        TargetId = targetId;
-        Name = name;
-        Hotkey = hotkey;
-        DisplayText = formatter(hotkey);
-        RegistrationFailed = registrationFailed;
-    }
-
-    public string TargetId { get; }
-
-    public string Name { get; }
-
-    public Hotkey? Hotkey { get; }
-
-    public string DisplayText { get; }
-
-    public bool IsAssigned => Hotkey is not null;
-
-    public bool RegistrationFailed { get; }
-
-    public bool IsListening
-    {
-        get => _isListening;
-        set
-        {
-            if (SetProperty(ref _isListening, value))
-            {
-                OnPropertyChanged(nameof(ShownText));
-                OnPropertyChanged(nameof(ActionText));
-            }
-        }
-    }
-
-    public string ShownText => IsListening ? "キーを押してください" : DisplayText;
-
-    public string ActionText => IsListening ? "キャンセル" : IsAssigned ? "変更" : "設定";
-
-    public string? ErrorText
-    {
-        get => _errorText ?? (RegistrationFailed ? "ほかのアプリで使われている可能性があります" : null);
-        set
-        {
-            if (SetProperty(ref _errorText, value))
-            {
-                OnPropertyChanged(nameof(HasError));
-            }
-        }
-    }
-
-    public bool HasError => ErrorText is not null;
 }

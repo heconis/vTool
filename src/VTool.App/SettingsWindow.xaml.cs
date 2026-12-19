@@ -146,7 +146,7 @@ public partial class SettingsWindow : Window
     }
 
     private async void OnCheckForUpdatesClick(object sender, RoutedEventArgs e) =>
-        await _viewModel.CheckForUpdatesAsync().ConfigureAwait(true);
+        await _viewModel.Updates.CheckForUpdatesAsync().ConfigureAwait(true);
 
     private async void OnInstallUpdateClick(object sender, RoutedEventArgs e)
     {
@@ -158,11 +158,11 @@ public partial class SettingsWindow : Window
             MessageBoxResult.Cancel);
         if (result == MessageBoxResult.OK)
         {
-            await _viewModel.DownloadAndApplyUpdateAsync().ConfigureAwait(true);
+            await _viewModel.Updates.DownloadAndApplyUpdateAsync().ConfigureAwait(true);
         }
     }
 
-    private void OnCancelUpdateClick(object sender, RoutedEventArgs e) => _viewModel.CancelUpdateDownload();
+    private void OnCancelUpdateClick(object sender, RoutedEventArgs e) => _viewModel.Updates.CancelUpdateDownload();
 
     private async void OnAddExpressionClick(object sender, RoutedEventArgs e)
     {

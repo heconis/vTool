@@ -511,7 +511,7 @@
                         </Border>
                     </StackPanel>
 
-                    <StackPanel x:Name="AboutPanel" Visibility="Collapsed">
+                    <StackPanel x:Name="AboutPanel" DataContext="{Binding Updates}" Visibility="Collapsed">
                         <TextBlock Text="vToolについて" Style="{StaticResource PageTitle}" />
                         <TextBlock Text="バージョン情報とアップデートを確認できます。" Style="{StaticResource PageDescription}" />
 

@@ -1,6 +1,6 @@
 # vTool v3 品質改善方針
 
-最終更新: 2026-12-19 ｜ 現在地: Phase 1 完了 / 次は Phase 2（内部設計）
+最終更新: 2026-12-19 ｜ 現在地: Phase 2 完了 / 次は Phase 3（性能計測）
 
 ## 目的と判断基準
 
@@ -51,5 +51,17 @@ dotnet test vTool.sln -c Release --no-build
 | --- | --- | --- | --- |
 | 2026-12-19 | 開始前 | 初回調査をもとに改善順と完了条件を定義 | 既存 107 件成功。次は保存中の終了を再現するテストから開始。 |
 | 2026-12-19 | 1 完了 | 終了時の同期ブロックを解消。再保存の対象漏れ、失敗時の巻き戻しによる未保存変更の消失を修正。 | Release 警告・エラー 0。既存 107 件と [App 回帰テスト](../../tests/VTool.App.Tests/OutputSaveTests.cs) 8 件が成功。 |
+| 2026-12-19 | 2 完了 | 保存状態、音声入力、表情画像、更新処理を分離。共通 XAML を色とスタイルに整理。 | Release 警告・エラー 0。既存 115 件と [保存単体テスト](../../tests/VTool.App.Tests/SettingsSaveCoordinatorTests.cs) 2 件、[機能別テスト](../../tests/VTool.App.Tests/OutputComponentTests.cs) 5 件が成功。 |
 
-Windows 11 では一時データを使い、検証用ホストから製品の WPF アプリを3回起動した。通常終了後に左位置 200、トレイの終了項目をプログラムで実行した後に 201 が復元された。保存失敗時の選択は自動テストで代替し、ダイアログの手動操作は未実施。次はこのテストを維持しながら保存状態の管理を分離する。
+### Phase 1 の実機確認
+
+Windows 11 では一時データを使い、検証用ホストから製品の WPF アプリを3回起動した。通常終了後に左位置 200、トレイの終了項目をプログラムで実行した後に 201 が復元された。保存失敗時の選択は自動テストで代替し、ダイアログの手動操作は未実施。
+
+### Phase 2 の責務と検証範囲
+
+- [SettingsSaveCoordinator](../../src/VTool.App/Services/SettingsSaveCoordinator.cs) が編集中と保存済みの状態、変更番号、失敗・再試行、書き込み順序を管理する。アバター配置はプロファイル内で管理し、別の値を並行保持しない。
+- [AudioInputSession](../../src/VTool.App/Services/AudioInputSession.cs) が入力候補の列挙・選択、キャプチャ開始、イベント購読の解除と停止を担当する。共有モニターの破棄はアプリ側に残す。[CalibrationSamples](../../src/VTool.App/Services/CalibrationSamples.cs) は環境音と発話のサンプルを分ける。
+- [ExpressionImageCache](../../src/VTool.App/Services/ExpressionImageCache.cs) は画像パスとデコード済み画像の管理、[UpdateViewModel](../../src/VTool.App/ViewModels/UpdateViewModel.cs) は更新確認・通知・適用を担当する。出力 ViewModel は画面操作と各機能の連携を担う。
+- [共通リソース](../../src/VTool.App/Resources/) は既存のキーと値を維持した。設定の保存形式とバージョン番号は変更していない。
+
+Windows 11 の検証用ホストで Phase 1 の一時データをコピーして使用。設定5ページを順に開き、情報画面の表示・更新用データとの接続・共通色の参照を確認した。3回の起動で左位置 202 → 200 → 201 を確認。音声機器の実切り替えと配布版の更新適用は未実施。次は設定や描画の調整を行う前に、同じ条件で比較できる性能の基準値を取得する。
